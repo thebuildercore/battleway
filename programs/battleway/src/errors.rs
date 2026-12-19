@@ -56,4 +56,10 @@ pub enum BattlewayError {
     WindowNotReady,
     #[msg("round time cap has not been reached yet")]
     RoundNotOver,
+    #[msg("game is not finished")]
+    GameNotFinished,
+    #[msg("game or lobby is already settled")]
+    AlreadySettled,
+    #[msg("expected 5 player ATAs in slot order plus the fee recipient ATA")]
+    InvalidPayoutAccounts,
 }

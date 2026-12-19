@@ -20,6 +20,19 @@ test = "yarn run ts-mocha -p ./tsconfig.json -t 1000000 \"tests/**/*.ts\""
 [test.validator]
 account = [{ address = "ENYwebBThHzmzwPLAQvCucUTsjyfBSZdD9ViXksS4jPu", filename = "tests/fixtures/sol_usd_feed_account.json" }]
 
+# Local test harness: session-keys 3.1.1 and a mock oracle at the real oracle
+# program ID so tests can move the SOL/USD price (never deployed to devnet).
 [[test.genesis]]
 address = "KeyspM2ssCJbqUhQ4k7sveSiY4WjnYsrXkC8oDbwde5"
 program = "tests/fixtures/session_keys.so"
+
+[[test.genesis]]
+address = "PriCems5tHihc6UDXDjzjeawomAwBduWMGAi8ZUjppd"
+program = "tests/fixtures/mock_oracle.so"
+
+# Executable stub at the real Magic Program ID so `finalize_game`'s
+# `Program<MagicProgram>` account validation can be tested locally (guard tests
+# never invoke the CPI). Real commit+undelegate is verified on devnet (T9).
+[[test.genesis]]
+address = "Magic11111111111111111111111111111111111111"
+program = "tests/fixtures/mock_oracle.so"

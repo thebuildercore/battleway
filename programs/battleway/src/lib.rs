@@ -62,4 +62,12 @@ pub mod battleway {
     pub fn finish_timeout(ctx: Context<FinishTimeout>) -> Result<()> {
         instructions::finish_timeout::handler(ctx)
     }
+
+    pub fn finalize_game(ctx: Context<FinalizeGame>) -> Result<()> {
+        instructions::finalize_game::handler(ctx)
+    }
+
+    pub fn settle_payout<'a>(ctx: Context<'a, SettlePayout<'a>>) -> Result<()> {
+        instructions::settle_payout::handler(ctx)
+    }
 }

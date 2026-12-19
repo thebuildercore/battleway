@@ -23,3 +23,7 @@ pub const DIRECTION_UP: u8 = 1;
 pub const DIRECTION_DOWN: u8 = 2;
 /// Result code for a void (price unchanged) window.
 pub const RESULT_TIE: u8 = 0;
+
+/// SPL Associated Token Account program.
+pub const ASSOCIATED_TOKEN_PROGRAM_ID: Pubkey =
+    pubkey!("ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL");

@@ -1272,3 +1272,428 @@ describe("T7 finish_timeout", () => {
     );
   });
 });
+
+describe("T8 finalize_game + settle_payout", () => {
+  const ORACLE_FEED = new anchor.web3.PublicKey(
+    "ENYwebBThHzmzwPLAQvCucUTsjyfBSZdD9ViXksS4jPu"
+  );
+  const ORACLE_PROGRAM = new anchor.web3.PublicKey(
+    "PriCems5tHihc6UDXDjzjeawomAwBduWMGAi8ZUjppd"
+  );
+  const UP = 1;
+  const DOWN = 2;
+
+  let feeAta: anchor.web3.PublicKey;
+
+  function setPriceIx(price: number) {
+    const data = Buffer.alloc(9);
+    data[0] = 0;
+    data.writeBigInt64LE(BigInt(price), 1);
+    return new anchor.web3.TransactionInstruction({
+      programId: ORACLE_PROGRAM,
+      keys: [{ pubkey: ORACLE_FEED, isSigner: false, isWritable: true }],
+      data,
+    });
+  }
+
+  function openWindowIx(game: anchor.web3.PublicKey) {
+    return program.methods
+      .openWindow()
+      .accountsPartial({ game })
+      .instruction();
+  }
+
+  function predictIx(
+    game: anchor.web3.PublicKey,
+    signer: anchor.web3.Keypair,
+    player: anchor.web3.PublicKey,
+    direction: number
+  ) {
+    return program.methods
+      .predict(direction)
+      .accountsPartial({
+        payer: signer.publicKey,
+        game,
+        player,
+        sessionToken: null,
+      })
+      .instruction();
+  }
+
+  function lockWindowIx(game: anchor.web3.PublicKey) {
+    return program.methods
+      .lockWindow()
+      .accountsPartial({ game, priceFeed: ORACLE_FEED })
+      .instruction();
+  }
+
+  function settleWindowIx(game: anchor.web3.PublicKey) {
+    return program.methods
+      .settleWindow()
+      .accountsPartial({ game, priceFeed: ORACLE_FEED })
+      .instruction();
+  }
+
+  function finishTimeoutIx(game: anchor.web3.PublicKey) {
+    return program.methods
+      .finishTimeout()
+      .accountsPartial({ game })
+      .instruction();
+  }
+
+  function finalizeGameIx(game: anchor.web3.PublicKey) {
+    return program.methods
+      .finalizeGame()
+      .accountsPartial({ payer: admin, game })
+      .instruction();
+  }
+
+  async function buildSettlePayoutIx(
+    lobbyId: number,
+    overrides: {
+      playerOwners?: anchor.web3.PublicKey[];
+      includeFee?: boolean;
+    } = {}
+  ) {
+    const lobby = lobbyPda(lobbyId);
+    const game = gamePda(lobby);
+    const lobbyAcc = await program.account.lobby.fetch(lobby);
+    const playerOwners = overrides.playerOwners ?? lobbyAcc.players;
+    const remaining = playerOwners.map((owner) => ({
+      pubkey: ataFor(owner),
+      isWritable: true,
+      isSigner: false,
+    }));
+    if (overrides.includeFee !== false) {
+      remaining.push({ pubkey: feeAta, isWritable: true, isSigner: false });
+    }
+    return program.methods
+      .settlePayout()
+      .accountsPartial({
+        caller: admin,
+        config: configPda,
+        lobby,
+        game,
+        mint,
+        vault: vaultAta(lobby),
+        tokenProgram: TOKEN_PROGRAM_ID,
+      })
+      .remainingAccounts(remaining)
+      .instruction();
+  }
+
+  async function tokenAmount(owner: anchor.web3.PublicKey) {
+    return BigInt((await getAccount(provider.connection, ataFor(owner))).amount);
+  }
+
+  async function waitUntilUnixTime(ts: number) {
+    for (;;) {
+      if ((await getClockUnixTimestamp()) >= ts) return;
+      await sleep(250);
+    }
+  }
+
+  async function createActiveGame(lobbyId: number) {
+    const lobby = lobbyPda(lobbyId);
+    const game = gamePda(lobby);
+    await createLobbyIx(lobby);
+    const keys: anchor.web3.Keypair[] = [];
+    for (let i = 0; i < 5; i++) {
+      const { player } = await fundedPlayer(STAKE);
+      await joinLobbyIx(lobby, player);
+      keys.push(player);
+    }
+    await program.methods
+      .startGame(5)
+      .accountsPartial({
+        player: keys[0].publicKey,
+        lobby,
+        game,
+        systemProgram: anchor.web3.SystemProgram.programId,
+      })
+      .signers([keys[0]])
+      .rpc();
+    return { lobby, game, keys };
+  }
+
+  async function playWindow(
+    game: anchor.web3.PublicKey,
+    keys: anchor.web3.Keypair[],
+    predictions: Array<[number, number]>,
+    openPrice: number,
+    settlePrice: number
+  ) {
+    const ixs = [await openWindowIx(game)];
+    const signers: anchor.web3.Keypair[] = [];
+    for (const [slot, direction] of predictions) {
+      ixs.push(
+        await predictIx(game, keys[slot], keys[slot].publicKey, direction)
+      );
+      signers.push(keys[slot]);
+    }
+    await sendTx(ixs, signers);
+
+    let g = await program.account.game.fetch(game);
+    await waitUntilUnixTime(g.commitDeadline.toNumber());
+    await sendTx([setPriceIx(openPrice), await lockWindowIx(game)]);
+
+    g = await program.account.game.fetch(game);
+    await waitUntilUnixTime(g.settleAt.toNumber());
+    await sendTx([setPriceIx(settlePrice), await settleWindowIx(game)]);
+    return program.account.game.fetch(game);
+  }
+
+  before(async () => {
+    const info = await getOrCreateAssociatedTokenAccount(
+      provider.connection,
+      payer,
+      mint,
+      feeRecipient
+    );
+    feeAta = info.address;
+  });
+
+  describe("T8a single winner (lobby #10)", () => {
+    const lobby = lobbyPda(10);
+    const game = gamePda(lobby);
+    let keys: anchor.web3.Keypair[] = [];
+
+    before(async () => {
+      ({ keys } = await createActiveGame(10));
+    });
+
+    it("rejects finalize_game and settle_payout before the game is finished", async () => {
+      await expectError(sendTx([await finalizeGameIx(game)]), "GameNotFinished");
+      await expectError(
+        sendTx([await buildSettlePayoutIx(10)]),
+        "GameNotFinished"
+      );
+
+      const g = await program.account.game.fetch(game);
+      assert.deepEqual(g.status, { created: {} });
+    });
+
+    it("resolves three rising windows to a single winner", async () => {
+      const allDownOthers: Array<[number, number]> = [
+        [0, UP],
+        [1, DOWN],
+        [2, DOWN],
+        [3, DOWN],
+        [4, DOWN],
+      ];
+
+      let g = await playWindow(game, keys, allDownOthers, 500_000_000, 501_000_000);
+      assert.deepEqual(g.lives, [3, 2, 2, 2, 2]);
+      assert.equal(g.openPrice.toNumber(), 500_000_000);
+      assert.equal(g.settlePrice.toNumber(), 501_000_000);
+      assert.deepEqual(g.status, { live: {} });
+      assert.deepEqual(g.phase, { idle: {} });
+      assert.equal(g.winnersMask, 0);
+
+      // Still live: finalize/settle forbidden (above); window 2.
+      g = await playWindow(game, keys, allDownOthers, 502_000_000, 503_000_000);
+      assert.deepEqual(g.lives, [3, 1, 1, 1, 1]);
+      assert.deepEqual(g.status, { live: {} });
+
+      g = await playWindow(game, keys, allDownOthers, 504_000_000, 505_000_000);
+      assert.deepEqual(g.lives, [3, 0, 0, 0, 0]);
+      assert.deepEqual(g.status, { finished: {} });
+      assert.deepEqual(g.phase, { idle: {} });
+      assert.equal(g.winnersMask, 0b00001);
+    });
+
+    it("rejects wrong payout ATAs and missing fee account without moving funds", async () => {
+      const swapped = [
+        keys[1].publicKey,
+        keys[0].publicKey,
+        keys[2].publicKey,
+        keys[3].publicKey,
+        keys[4].publicKey,
+      ];
+      await expectError(
+        sendTx([await buildSettlePayoutIx(10, { playerOwners: swapped })]),
+        "Unauthorized"
+      );
+      await expectError(
+        sendTx([await buildSettlePayoutIx(10, { includeFee: false })]),
+        "InvalidPayoutAccounts"
+      );
+
+      const g = await program.account.game.fetch(game);
+      assert.deepEqual(g.status, { finished: {} });
+      const vault = await getAccount(provider.connection, vaultAta(lobby));
+      assert.equal(BigInt(vault.amount), 5_000_000n);
+    });
+
+    it("pays 4.96 USDC to the winner, 0.04 fee, closes vault, blocks double settle", async () => {
+      const before = await Promise.all(keys.map((k) => tokenAmount(k.publicKey)));
+      const feeBefore = await tokenAmount(feeRecipient);
+
+      await sendTx([await buildSettlePayoutIx(10)]);
+
+      const after = await Promise.all(keys.map((k) => tokenAmount(k.publicKey)));
+      assert.equal(after[0] - before[0], 4_960_000n);
+      for (let i = 1; i < 5; i++) {
+        assert.equal(after[i], before[i]);
+      }
+      const feeAfter = await tokenAmount(feeRecipient);
+      assert.equal(feeAfter - feeBefore, 40_000n);
+
+      const g = await program.account.game.fetch(game);
+      const l = await program.account.lobby.fetch(lobby);
+      assert.deepEqual(g.status, { settled: {} });
+      assert.deepEqual(l.status, { settled: {} });
+      assert.isNull(
+        await provider.connection.getAccountInfo(vaultAta(lobby)),
+        "vault should be closed"
+      );
+
+      await expectError(
+        sendTx([await buildSettlePayoutIx(10)]),
+        "AlreadySettled"
+      );
+    });
+  });
+
+  describe("T8b all eliminated (lobby #11)", () => {
+    const lobby = lobbyPda(11);
+    let game: anchor.web3.PublicKey;
+    let keys: anchor.web3.Keypair[] = [];
+
+    before(async () => {
+      const created = await createActiveGame(11);
+      game = created.game;
+      keys = created.keys;
+    });
+
+    it("eliminates everyone after three falling windows and refunds each stake", async () => {
+      const allUp: Array<[number, number]> = [
+        [0, UP],
+        [1, UP],
+        [2, UP],
+        [3, UP],
+        [4, UP],
+      ];
+
+      let g = await playWindow(game, keys, allUp, 600_000_000, 599_000_000);
+      assert.deepEqual(g.lives, [2, 2, 2, 2, 2]);
+
+      g = await playWindow(game, keys, allUp, 598_000_000, 597_000_000);
+      assert.deepEqual(g.lives, [1, 1, 1, 1, 1]);
+
+      g = await playWindow(game, keys, allUp, 596_000_000, 595_000_000);
+      assert.deepEqual(g.lives, [0, 0, 0, 0, 0]);
+      assert.deepEqual(g.status, { finished: {} });
+      assert.deepEqual(g.phase, { idle: {} });
+      assert.equal(g.winnersMask, 0);
+
+      const before = await Promise.all(keys.map((k) => tokenAmount(k.publicKey)));
+      const feeBefore = await tokenAmount(feeRecipient);
+
+      await sendTx([await buildSettlePayoutIx(11)]);
+
+      const after = await Promise.all(keys.map((k) => tokenAmount(k.publicKey)));
+      for (let i = 0; i < 5; i++) {
+        assert.equal(after[i] - before[i], 1_000_000n, `slot ${i} refund`);
+      }
+      assert.equal(await tokenAmount(feeRecipient), feeBefore);
+      assert.isNull(await provider.connection.getAccountInfo(vaultAta(lobby)));
+
+      const l = await program.account.lobby.fetch(lobby);
+      assert.deepEqual(l.status, { settled: {} });
+      assert.deepEqual(g.status, { finished: {} });
+    });
+  });
+
+  describe("T8c tied leaders split at timeout (lobby #12)", () => {
+    const lobby = lobbyPda(12);
+    let game: anchor.web3.PublicKey;
+    let keys: anchor.web3.Keypair[] = [];
+
+    before(async () => {
+      const created = await createActiveGame(12);
+      game = created.game;
+      keys = created.keys;
+    });
+
+    it("times out with two tied leaders and splits the pot 50/50 without fee", async () => {
+      const twoUpThreeDown: Array<[number, number]> = [
+        [0, UP],
+        [1, UP],
+        [2, DOWN],
+        [3, DOWN],
+        [4, DOWN],
+      ];
+
+      let g = await playWindow(game, keys, twoUpThreeDown, 700_000_000, 701_000_000);
+      assert.deepEqual(g.lives, [3, 3, 2, 2, 2]);
+      g = await playWindow(game, keys, twoUpThreeDown, 702_000_000, 703_000_000);
+      assert.deepEqual(g.lives, [3, 3, 1, 1, 1]);
+      g = await playWindow(game, keys, twoUpThreeDown, 704_000_000, 705_000_000);
+      assert.deepEqual(g.lives, [3, 3, 0, 0, 0]);
+      assert.deepEqual(g.status, { live: {} });
+      assert.equal(g.winnersMask, 0);
+
+      await expectError(sendTx([await finalizeGameIx(game)]), "GameNotFinished");
+
+      await waitUntilUnixTime(g.roundEndsAt.toNumber());
+      await sendTx([await finishTimeoutIx(game)]);
+
+      g = await program.account.game.fetch(game);
+      assert.deepEqual(g.status, { finished: {} });
+      assert.equal(g.winnersMask, 0b00011);
+
+      const before = await Promise.all(keys.map((k) => tokenAmount(k.publicKey)));
+      const feeBefore = await tokenAmount(feeRecipient);
+
+      await sendTx([await buildSettlePayoutIx(12)]);
+
+      const after = await Promise.all(keys.map((k) => tokenAmount(k.publicKey)));
+      assert.equal(after[0] - before[0], 2_500_000n);
+      assert.equal(after[1] - before[1], 2_500_000n);
+      for (let i = 2; i < 5; i++) {
+        assert.equal(after[i], before[i]);
+      }
+      assert.equal(await tokenAmount(feeRecipient), feeBefore);
+      assert.isNull(await provider.connection.getAccountInfo(vaultAta(lobby)));
+    });
+  });
+
+  describe("T8d five-way tied leaders payout (T7 lobby #9)", () => {
+    it("refunds each of the five tied leaders their stake", async () => {
+      const lobby = lobbyPda(9);
+      const game = gamePda(lobby);
+      const l = await program.account.lobby.fetch(lobby);
+      const g = await program.account.game.fetch(game);
+      assert.deepEqual(g.status, { finished: {} });
+      assert.equal(g.winnersMask, 0b11111);
+      assert.deepEqual(l.status, { active: {} });
+
+      const before = await Promise.all(
+        l.players.map((p) => tokenAmount(p))
+      );
+      const feeBefore = await tokenAmount(feeRecipient);
+
+      await sendTx([await buildSettlePayoutIx(9)]);
+
+      const after = await Promise.all(
+        l.players.map((p) => tokenAmount(p))
+      );
+      for (let i = 0; i < 5; i++) {
+        assert.equal(after[i] - before[i], 1_000_000n, `slot ${i} refund`);
+      }
+      assert.equal(await tokenAmount(feeRecipient), feeBefore);
+      assert.isNull(await provider.connection.getAccountInfo(vaultAta(lobby)));
+
+      const lAfter = await program.account.lobby.fetch(lobby);
+      const gAfter = await program.account.game.fetch(game);
+      assert.deepEqual(lAfter.status, { settled: {} });
+      assert.deepEqual(gAfter.status, { settled: {} });
+
+      await expectError(
+        sendTx([await buildSettlePayoutIx(9)]),
+        "AlreadySettled"
+      );
+    });
+  });
+});

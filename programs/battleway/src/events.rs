@@ -60,3 +60,12 @@ pub struct GameFinished {
     pub winners_mask: u8,
     pub timed_out: bool,
 }
+
+#[event]
+pub struct PayoutSettled {
+    pub lobby: Pubkey,
+    pub winners_mask: u8,
+    pub winners: u8,
+    pub fee: u64,
+    pub share: u64,
+}

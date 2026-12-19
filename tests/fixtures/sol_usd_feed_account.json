@@ -1,0 +1,14 @@
+{
+  "pubkey": "ENYwebBThHzmzwPLAQvCucUTsjyfBSZdD9ViXksS4jPu",
+  "account": {
+    "lamports": 100000000,
+    "data": [
+      "6qEOJKzvD+gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHGrT6EHZwPJIrf+Qz3dvg5/Vnxy9j/vI+UAog+oW6EIIC5K2IBAAAAAAAAAAAAAAAIAAAAAJQ1dwAAAAAgwyZrAAAAAAAAAAAAAAAAAAAAAAAAAAB6xXVRAAAAAFI4ao+iAQAAAAAA",
+      "base64"
+    ],
+    "owner": "PriCems5tHihc6UDXDjzjeawomAwBduWMGAi8ZUjppd",
+    "executable": false,
+    "rentEpoch": 0,
+    "space": 144
+  }
+}

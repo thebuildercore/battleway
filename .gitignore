@@ -5,3 +5,12 @@ target
 node_modules
 test-ledger
 .yarn
+
+# Out of scope for the smart-contract work (Unity game is built separately)
+/game
+/web
+/docs
+
+# Local project memory / reference docs
+/context.md
+/doc

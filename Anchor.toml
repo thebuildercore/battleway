@@ -6,10 +6,7 @@ resolution = true
 skip-lint = false
 
 [programs.localnet]
-battleway = "59EzMKfyRwBQbnnXr7wRPNovJ54WSAx1hxZyBu7iLx4m"
-
-[registry]
-url = "https://api.apr.dev"
+battleway = "9wesReTBZH3HYvPKsowdCshZacyVpcmXufg6jhm4Wgg7"
 
 [provider]
 cluster = "localnet"
@@ -17,3 +14,12 @@ wallet = "~/.config/solana/id.json"
 
 [scripts]
 test = "yarn run ts-mocha -p ./tsconfig.json -t 1000000 \"tests/**/*.ts\""
+
+[hooks]
+
+[test.validator]
+account = [{ address = "ENYwebBThHzmzwPLAQvCucUTsjyfBSZdD9ViXksS4jPu", filename = "tests/fixtures/sol_usd_feed_account.json" }]
+
+[[test.genesis]]
+address = "KeyspM2ssCJbqUhQ4k7sveSiY4WjnYsrXkC8oDbwde5"
+program = "tests/fixtures/session_keys.so"

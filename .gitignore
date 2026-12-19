@@ -14,3 +14,4 @@ test-ledger
 # Local project memory / reference docs
 /context.md
 /doc
+dist/

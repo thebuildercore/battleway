@@ -762,3 +762,127 @@ body,
     padding: 9px 12px;
   }
 }
+
+/* On-chain Devnet Integration Styles */
+.lvl-pill.active.devnet {
+  background: rgba(255, 230, 0, 0.2);
+  border-color: var(--gold);
+  color: var(--gold);
+}
+
+.wallet-btn {
+  background: rgba(0, 245, 212, 0.14);
+  border: 1px solid var(--cyan);
+  color: var(--cyan);
+  padding: 6px 12px;
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+}
+
+.wallet-btn.connected {
+  background: rgba(0, 255, 136, 0.14);
+  border-color: var(--emerald);
+  color: var(--emerald);
+}
+
+.error-banner {
+  border-color: var(--crimson);
+  color: var(--crimson);
+  background: rgba(255, 42, 85, 0.14);
+  max-width: min(92vw, 600px);
+  text-align: center;
+}
+
+.tag.er-tag {
+  background: rgba(255, 230, 0, 0.16);
+  color: var(--gold);
+}
+
+.tx-link {
+  color: var(--cyan);
+  text-decoration: none;
+  font-size: 11px;
+}
+
+.tx-link:hover {
+  text-decoration: underline;
+}
+
+.lobby-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 240px;
+  overflow-y: auto;
+  margin-bottom: 12px;
+  text-align: left;
+}
+
+.lobby-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 12px;
+}
+
+.lobby-row-sub {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.lobby-status-pill {
+  margin-left: 6px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text);
+}
+
+.lobby-status-pill.waiting {
+  background: rgba(0, 245, 212, 0.18);
+  color: var(--cyan);
+}
+
+.lobby-status-pill.active {
+  background: rgba(255, 230, 0, 0.2);
+  color: var(--gold);
+}
+
+.lobby-status-pill.settled {
+  background: rgba(0, 255, 136, 0.18);
+  color: var(--emerald);
+}
+
+.lobby-empty {
+  padding: 18px 12px;
+  border-radius: 9px;
+  border: 1px dashed rgba(255, 255, 255, 0.2);
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.modal-footer-links {
+  display: flex;
+  justify-content: center;
+  gap: 16px;
+  padding-top: 4px;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

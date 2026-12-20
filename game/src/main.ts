@@ -1,7 +1,8 @@
 import './style.css';
 import { GameEngine } from './game/GameEngine';
 import { LocalMatchSimulator } from './game/LocalMatchSimulator';
-import { HudOverlay } from './hud';
+import { OnChainMatchController } from './game/OnChainMatchController';
+import { HudOverlay, type GameMode } from './hud';
 
 const container = document.getElementById('game-container');
 const hudRoot = document.getElementById('hud-root');
@@ -12,44 +13,93 @@ if (!container || !hudRoot) {
 
 const params = new URLSearchParams(window.location.search);
 const roomId = params.get('room') || 'arena-1';
+const initialLobbyId = params.get('lobby');
+const initialMode: GameMode =
+  params.get('mode') === 'devnet' || initialLobbyId !== null ? 'DEVNET' : 'LOCAL';
 
+let mode: GameMode = initialMode;
 let simulator: LocalMatchSimulator;
+let onChain: OnChainMatchController;
+let hud: HudOverlay;
 
 const engine = new GameEngine(container, {
   onLaneMove: (targetLane) => {
-    simulator.handleLocalLaneMove(targetLane);
+    if (mode === 'LOCAL') {
+      simulator.handleLocalLaneMove(targetLane);
+    }
   },
   onPlayerAction: (action) => {
-    simulator.handleLocalAction(action);
+    if (mode === 'LOCAL') {
+      simulator.handleLocalAction(action);
+    }
   },
   onPlayerAttack: (attackType) => {
-    simulator.handleLocalAttack(attackType);
+    if (mode === 'LOCAL') {
+      simulator.handleLocalAttack(attackType);
+    }
   },
   onMarketCall: (direction) => {
-    simulator.handleLocalMarketCall(direction);
+    if (mode === 'LOCAL') {
+      simulator.handleLocalMarketCall(direction);
+    } else {
+      const state = onChain.getViewState();
+      if (state.game?.status === 'Live' && state.game.phase === 'Committing') {
+        void onChain.predict(direction);
+      }
+    }
   },
   onPlayerHit: (_targetId, _damage) => {
-    // Hook for future Solana / MagicBlock on-chain state dispatch
+    // Local-only combat feedback; on-chain HP is driven by SOL/USD window settlement.
   },
   onCratePickup: (_crateId) => {
-    // Hook for future Solana / MagicBlock on-chain state dispatch
+    // Local-only crate pickup.
   },
 });
-
-let hud: HudOverlay;
 
 simulator = new LocalMatchSimulator(
   engine,
   (snapshot, feedMessage) => {
-    hud.render(snapshot, feedMessage);
+    if (mode === 'LOCAL') {
+      hud.renderLocal(snapshot, feedMessage);
+    }
   },
   roomId
 );
 
-hud = new HudOverlay(hudRoot, engine, simulator);
-simulator.enterLobby(1);
+onChain = new OnChainMatchController(engine, (snapshot, viewState, feedMessage) => {
+  if (mode === 'DEVNET') {
+    hud.renderOnChain(snapshot, viewState, feedMessage);
+  }
+});
+
+function setMode(nextMode: GameMode): void {
+  if (mode === nextMode) return;
+  mode = nextMode;
+  const url = new URL(window.location.href);
+  if (nextMode === 'DEVNET') {
+    simulator.stop();
+    url.searchParams.set('mode', 'devnet');
+    window.history.replaceState({}, '', url.toString());
+    onChain.start(initialLobbyId);
+  } else {
+    onChain.stop();
+    url.searchParams.delete('mode');
+    url.searchParams.delete('lobby');
+    window.history.replaceState({}, '', url.toString());
+    simulator.enterLobby(1);
+  }
+}
+
+hud = new HudOverlay(hudRoot, engine, simulator, onChain, setMode);
+
+if (initialMode === 'DEVNET') {
+  onChain.start(initialLobbyId);
+} else {
+  simulator.enterLobby(1);
+}
 
 window.addEventListener('beforeunload', () => {
   simulator.stop();
+  onChain.stop();
   engine.destroy();
 });

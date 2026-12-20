@@ -1,143 +1,176 @@
-import { BRAWL_DURATION, GATE_DURATION, LEVELS, MAX_HP, PLAYER_COLORS } from '../game/constants';
-import type {
-    AttackType,
-    GameCallbacks,
-    MarketDirection,
-    MatchPhase,
-    PowerUpType,
-    RoomSnapshot,
-} from '../game/types';
-import type {
-    AnchorGateOutcome,
-    AnchorMarketDirection,
-    AnchorMatchPhase,
-    AnchorPowerUpType,
-    OnChainRoomAccount,
+import { LEVELS, MAX_HP, PLAYER_COLORS } from '../game/constants';
+import type { MarketDirection, MatchPhase, PlayerState, RoomSnapshot } from '../game/types';
+import { shortKey } from './config';
+import { DEFAULT_PUBKEY_STR } from './BattlewayClient';
+import {
+  DIRECTION_DOWN,
+  DIRECTION_UP,
+  type BattlewayGameAccount,
+  type BattlewayLobbyAccount,
+  type OraclePriceData,
 } from './BattlewayProgramTypes';
 
-function mapPhase(phase: AnchorMatchPhase): MatchPhase {
-    if ('brawl' in phase) return 'BRAWL';
-    if ('candleGate' in phase) return 'CANDLE_GATE';
-    if ('finished' in phase) return 'FINISHED';
-    return 'LOBBY';
+function mapOnChainPhase(game: BattlewayGameAccount): MatchPhase {
+  if (game.status === 'Finished' || game.status === 'Settled') return 'FINISHED';
+  if (game.status === 'Created') return 'LOBBY';
+  if (game.phase === 'Committing') return 'CANDLE_GATE';
+  return 'BRAWL';
 }
 
-function mapPowerUp(pu: AnchorPowerUpType | null): PowerUpType | null {
-    if (!pu) return null;
-    if ('shockwave' in pu) return 'SHOCKWAVE';
-    if ('shield' in pu) return 'SHIELD';
-    return 'BOOST_2X';
+function mapPrediction(pred: number): MarketDirection | null {
+  if (pred === DIRECTION_UP) return 'HIGHER';
+  if (pred === DIRECTION_DOWN) return 'LOWER';
+  return null;
 }
 
-function mapDirection(dir: AnchorMarketDirection | null): MarketDirection | null {
-    if (!dir) return null;
-    return 'higher' in dir ? 'HIGHER' : 'LOWER';
-}
-
-function mapGateOutcome(outcome: AnchorGateOutcome): 'PENDING' | 'SURVIVED' | 'LIQUIDATED' {
-    if ('survived' in outcome) return 'SURVIVED';
-    if ('liquidated' in outcome) return 'LIQUIDATED';
-    return 'PENDING';
+function computeGateOutcome(
+  game: BattlewayGameAccount,
+  slotIndex: number,
+  alive: boolean
+): 'PENDING' | 'SURVIVED' | 'LIQUIDATED' {
+  if (game.status === 'Finished' || game.status === 'Settled') {
+    const isWinner = (game.winnersMask & (1 << slotIndex)) !== 0;
+    if (isWinner) return 'SURVIVED';
+    if (!alive) return 'LIQUIDATED';
+    return 'LIQUIDATED';
+  }
+  if (!alive) return 'LIQUIDATED';
+  return 'PENDING';
 }
 
 /**
- * Converts an on-chain `RoomAccount` (from Solana / MagicBlock Ephemeral Rollup)
- * into a `RoomSnapshot` that `GameEngine.syncRoomState(snapshot)` consumes directly.
+ * Converts a live on-chain `Game` account (plus optional `Lobby` and `OraclePriceData`)
+ * into a `RoomSnapshot` consumed directly by `GameEngine.syncRoomState()`.
  */
-export function mapOnChainRoomToSnapshot(
-    room: OnChainRoomAccount,
-    localPlayerPubkey: string,
-    nowMs = Date.now()
+export function mapOnChainGameToSnapshot(
+  game: BattlewayGameAccount | null,
+  lobby: BattlewayLobbyAccount | null,
+  oraclePrice: OraclePriceData | null,
+  localPlayerPubkey: string | null,
+  nowSecs = Math.floor(Date.now() / 1000)
 ): RoomSnapshot {
-    const phase = mapPhase(room.phase);
-    const elapsedTime = room.startedAtMs > 0 ? Math.max(0, (nowMs - room.startedAtMs) / 1000) : 0;
-    const levelCfg = LEVELS[Math.max(0, Math.min(LEVELS.length - 1, room.level - 1))];
+  const levelCfg = LEVELS[0]; // Level 1 = SOL/USD matching deployed MagicBlock oracle feed
 
-    const phaseTimeRemaining =
-        phase === 'LOBBY'
-            ? BRAWL_DURATION
-            : phase === 'BRAWL'
-                ? Math.max(0, BRAWL_DURATION - elapsedTime)
-                : phase === 'CANDLE_GATE'
-                    ? Math.max(0, BRAWL_DURATION + GATE_DURATION - elapsedTime)
-                    : 0;
+  if (!game) {
+    const players: PlayerState[] = [];
+    for (let i = 0; i < 5; i++) {
+      const pk = lobby?.players[i] ?? DEFAULT_PUBKEY_STR;
+      const filled = pk !== DEFAULT_PUBKEY_STR && i < (lobby?.joined ?? 0);
+      players.push({
+        id: filled ? pk : `empty-slot-${i}`,
+        name: filled ? (pk === localPlayerPubkey ? `YOU (${shortKey(pk, 3)})` : shortKey(pk, 3)) : `SLOT #${i + 1}`,
+        isLocal: filled && pk === localPlayerPubkey,
+        isBot: false,
+        lane: i,
+        targetLane: i,
+        hp: filled ? MAX_HP : 0,
+        maxHp: MAX_HP,
+        alive: filled,
+        activePowerUp: null,
+        powerUpExpiresAt: 0,
+        hasShield: false,
+        score: 0,
+        kills: 0,
+        marketCall: null,
+        gateOutcome: 'PENDING',
+        color: PLAYER_COLORS[i % PLAYER_COLORS.length],
+      });
+    }
+    const price = oraclePrice?.priceUsd ?? levelCfg.startPrice;
+    return {
+      roomId: lobby ? `lobby-${lobby.id.toString()}` : 'devnet-lobby',
+      level: levelCfg.level,
+      levelName: levelCfg.name,
+      tickerPair: 'SOL/USD',
+      phase: 'LOBBY',
+      elapsedTime: 0,
+      phaseTimeRemaining: 0,
+      players,
+      crates: [],
+      hazards: [],
+      projectiles: [],
+      startPrice: price,
+      currentPrice: price,
+      gateProgress: 0,
+    };
+  }
 
-    const gateProgress =
-        phase === 'BRAWL' || phase === 'LOBBY'
-            ? 0
-            : phase === 'CANDLE_GATE'
-                ? Math.min(1, Math.max(0, (elapsedTime - BRAWL_DURATION) / GATE_DURATION))
-                : 1;
+  const phase = mapOnChainPhase(game);
+  const openUsd =
+    game.openPrice > 0n
+      ? Number(game.openPrice) / 1e8
+      : oraclePrice?.priceUsd ?? levelCfg.startPrice;
+  const settleUsd = game.settlePrice > 0n ? Number(game.settlePrice) / 1e8 : openUsd;
+  const currentUsd =
+    game.phase === 'Moving' || game.phase === 'Committing'
+      ? oraclePrice?.priceUsd ?? openUsd
+      : settleUsd;
+
+  let phaseTimeRemaining = 0;
+  let gateProgress = 0;
+  if (game.status === 'Live') {
+    if (game.phase === 'Committing') {
+      phaseTimeRemaining = Math.max(0, game.commitDeadline - nowSecs);
+      gateProgress = Math.min(1, Math.max(0, 1 - phaseTimeRemaining / 2));
+    } else if (game.phase === 'Moving') {
+      phaseTimeRemaining = Math.max(0, game.settleAt - nowSecs);
+      gateProgress = Math.min(
+        1,
+        Math.max(0, 1 - phaseTimeRemaining / Math.max(1, game.intervalSecs))
+      );
+    } else {
+      phaseTimeRemaining = Math.max(0, game.roundEndsAt - nowSecs);
+    }
+  }
+
+  const elapsedTime = game.startedAt > 0 ? Math.max(0, nowSecs - game.startedAt) : 0;
+
+  const players: PlayerState[] = game.players.map((pk, idx) => {
+    const lives = game.lives[idx] ?? 0;
+    const alive = lives > 0;
+    const pred = mapPrediction(game.predictions[idx]);
+    const isLocal = pk === localPlayerPubkey;
+    const isWinner =
+      (game.status === 'Finished' || game.status === 'Settled') &&
+      (game.winnersMask & (1 << idx)) !== 0;
 
     return {
-        roomId: room.roomId,
-        level: levelCfg.level,
-        levelName: levelCfg.name,
-        tickerPair: levelCfg.pair,
-        phase,
-        elapsedTime,
-        phaseTimeRemaining,
-        startPrice: room.startPriceE6 / 1_000_000,
-        currentPrice: room.currentPriceE6 / 1_000_000,
-        gateProgress,
-        crates: [],
-        hazards: [],
-        projectiles: [],
-        players: room.players.map((p, idx) => ({
-            id: p.authority,
-            name: p.name,
-            isLocal: p.authority === localPlayerPubkey,
-            isBot: p.isBot,
-            lane: p.lane,
-            targetLane: p.lane,
-            hp: p.hp,
-            maxHp: MAX_HP,
-            alive: p.alive,
-            activePowerUp: mapPowerUp(p.activePowerUp),
-            powerUpExpiresAt: 0,
-            hasShield: p.hasShield,
-            score: p.score,
-            kills: p.kills,
-            marketCall: mapDirection(p.marketCall),
-            gateOutcome: mapGateOutcome(p.gateOutcome),
-            color: PLAYER_COLORS[idx % PLAYER_COLORS.length],
-        })),
+      id: pk,
+      name: isLocal ? `YOU (${shortKey(pk, 3)})` : shortKey(pk, 3),
+      isLocal,
+      isBot: false,
+      lane: idx,
+      targetLane: idx,
+      hp: lives,
+      maxHp: MAX_HP,
+      alive,
+      activePowerUp: null,
+      powerUpExpiresAt: 0,
+      hasShield: false,
+      score: lives * 100 + (isWinner ? 500 : 0),
+      kills: 0,
+      marketCall: pred,
+      gateOutcome: computeGateOutcome(game, idx, alive),
+      color: PLAYER_COLORS[idx % PLAYER_COLORS.length],
+      actionPose: pred === 'HIGHER' ? 'JUMP' : pred === 'LOWER' ? 'SLIDE' : 'NONE',
+      actionExpiresAt: pred ? elapsedTime + 10 : 0,
     };
-}
+  });
 
-/**
- * Interface your Anchor / MagicBlock Ephemeral Rollup client implements.
- */
-export interface MagicBlockSender {
-    moveLane: (roomId: string, targetLane: number) => Promise<void>;
-    playerAction: (roomId: string, action: 'JUMP' | 'SLIDE') => Promise<void>;
-    playerAttack: (roomId: string, attackType: AttackType) => Promise<void>;
-    submitMarketCall: (roomId: string, direction: MarketDirection) => Promise<void>;
-    pickupCrate: (roomId: string, crateId: string) => Promise<void>;
-}
-
-/**
- * Builds `GameCallbacks` wired directly to your Solana / MagicBlock transaction sender.
- */
-export function createMagicBlockCallbacks(
-    roomId: string,
-    sender: MagicBlockSender
-): GameCallbacks {
-    return {
-        onLaneMove: (targetLane) => {
-            void sender.moveLane(roomId, targetLane);
-        },
-        onPlayerAction: (action) => {
-            void sender.playerAction(roomId, action);
-        },
-        onPlayerAttack: (attackType) => {
-            void sender.playerAttack(roomId, attackType);
-        },
-        onMarketCall: (direction) => {
-            void sender.submitMarketCall(roomId, direction);
-        },
-        onCratePickup: (crateId) => {
-            void sender.pickupCrate(roomId, crateId);
-        },
-    };
+  return {
+    roomId: lobby ? `lobby-${lobby.id.toString()}` : game.lobby,
+    level: levelCfg.level,
+    levelName: levelCfg.name,
+    tickerPair: 'SOL/USD',
+    phase,
+    elapsedTime,
+    phaseTimeRemaining,
+    players,
+    crates: [],
+    hazards: [],
+    projectiles: [],
+    startPrice: openUsd,
+    currentPrice: currentUsd,
+    gateProgress,
+  };
 }

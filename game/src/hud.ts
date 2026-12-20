@@ -1,25 +1,71 @@
 import type { GameEngine } from './game/GameEngine';
 import type { LocalMatchSimulator } from './game/LocalMatchSimulator';
+import type { OnChainMatchController } from './game/OnChainMatchController';
 import { LEVELS } from './game/constants';
 import type { RoomSnapshot } from './game/types';
+import {
+  BATTLEWAY_CONFIG,
+  explorerAccountUrl,
+  explorerTxUrl,
+  formatTokenAmount,
+  shortKey,
+} from './solana/config';
+import {
+  DIRECTION_DOWN,
+  DIRECTION_UP,
+  type BattlewayGameAccount,
+  type BattlewayLobbyAccount,
+  type OnChainViewState,
+} from './solana/BattlewayProgramTypes';
+import { DEFAULT_PUBKEY_STR } from './solana/BattlewayClient';
+
+export type GameMode = 'LOCAL' | 'DEVNET';
 
 export class HudOverlay {
   private root: HTMLElement;
   private engine: GameEngine;
   private simulator: LocalMatchSimulator;
+  private onChain: OnChainMatchController;
+  private onModeChange: (mode: GameMode) => void;
   private lastFeed = 'LOBBY READY — CLICK START MATCH';
 
   constructor(
     root: HTMLElement,
     engine: GameEngine,
-    simulator: LocalMatchSimulator
+    simulator: LocalMatchSimulator,
+    onChain: OnChainMatchController,
+    onModeChange: (mode: GameMode) => void
   ) {
     this.root = root;
     this.engine = engine;
     this.simulator = simulator;
+    this.onChain = onChain;
+    this.onModeChange = onModeChange;
   }
 
   public render(snapshot: RoomSnapshot, feedMessage?: string): void {
+    this.renderLocal(snapshot, feedMessage);
+  }
+
+  private modeSwitchHtml(activeMode: GameMode): string {
+    return `
+      <div class="level-pills mode-switch">
+        <button class="lvl-pill ${activeMode === 'LOCAL' ? 'active' : ''}" data-mode="LOCAL">LOCAL</button>
+        <button class="lvl-pill ${activeMode === 'DEVNET' ? 'active devnet' : ''}" data-mode="DEVNET">DEVNET</button>
+      </div>
+    `;
+  }
+
+  private wireModeSwitch(): void {
+    this.root.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.mode === 'DEVNET' ? 'DEVNET' : 'LOCAL';
+        this.onModeChange(next);
+      });
+    });
+  }
+
+  public renderLocal(snapshot: RoomSnapshot, feedMessage?: string): void {
     if (feedMessage) {
       this.lastFeed = feedMessage;
     }
@@ -40,9 +86,7 @@ export class HudOverlay {
             : 'SETTLED';
 
     const timerText =
-      snapshot.phase === 'FINISHED'
-        ? '00.0s'
-        : `${snapshot.phaseTimeRemaining.toFixed(1)}s`;
+      snapshot.phase === 'FINISHED' ? '00.0s' : `${snapshot.phaseTimeRemaining.toFixed(1)}s`;
 
     const muted = this.engine.audio.isMuted();
 
@@ -87,8 +131,9 @@ export class HudOverlay {
         : '';
 
     const hpSegmentsHtml = local
-      ? Array.from({ length: local.maxHp }, (_, i) =>
-          `<div class="hp-seg ${i < local.hp ? 'filled' : ''}"></div>`
+      ? Array.from(
+          { length: local.maxHp },
+          (_, i) => `<div class="hp-seg ${i < local.hp ? 'filled' : ''}"></div>`
         ).join('')
       : '';
 
@@ -125,6 +170,7 @@ export class HudOverlay {
 
         <div class="top-right">
           <div class="top-actions hud-interactive">
+            ${this.modeSwitchHtml('LOCAL')}
             <div class="level-pills">${levelPillsHtml}</div>
             <button id="btn-mute" class="mute-btn">
               ${muted ? '🔇' : '🔊'}
@@ -196,8 +242,10 @@ export class HudOverlay {
       ${modalHtml}
     `;
 
+    this.wireModeSwitch();
+
     // Wire interactive buttons
-    this.root.querySelectorAll<HTMLButtonElement>('.lvl-pill').forEach((btn) => {
+    this.root.querySelectorAll<HTMLButtonElement>('[data-level]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const lvl = Number(btn.dataset.level);
         if (lvl) {
@@ -212,7 +260,7 @@ export class HudOverlay {
 
     this.root.querySelector('#btn-mute')?.addEventListener('click', () => {
       this.engine.audio.setMuted(!this.engine.audio.isMuted());
-      this.render(snapshot);
+      this.renderLocal(snapshot);
     });
 
     this.root.querySelector('#btn-jump')?.addEventListener('pointerdown', (e) => {
@@ -235,7 +283,7 @@ export class HudOverlay {
       this.engine.requestAttack('SHOT');
     });
 
-    // Mobile thumb controls (pointerdown for zero-latency tap response)
+    // Mobile thumb controls
     this.root.querySelector('#m-left')?.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       this.engine.requestLaneMove(-1);
@@ -294,6 +342,458 @@ export class HudOverlay {
     });
   }
 
+  public renderOnChain(
+    snapshot: RoomSnapshot,
+    state: OnChainViewState,
+    feedMessage?: string
+  ): void {
+    if (feedMessage) {
+      this.lastFeed = feedMessage;
+    }
+
+    const delta = snapshot.currentPrice - snapshot.startPrice;
+    const deltaPct = snapshot.startPrice > 0 ? (delta / snapshot.startPrice) * 100 : 0;
+    const isBull = delta >= 0;
+    const muted = this.engine.audio.isMuted();
+    const game = state.game;
+    const lobby = state.selectedLobby;
+    const wallet = state.wallet;
+
+    const phaseLabel = !game
+      ? 'DEVNET • LOBBY'
+      : `${game.status.toUpperCase()} • ${game.phase.toUpperCase()}`;
+
+    const timerText =
+      game?.status === 'Live'
+        ? `${snapshot.phaseTimeRemaining.toFixed(0)}s`
+        : game?.status === 'Finished' || game?.status === 'Settled'
+          ? 'DONE'
+          : '--';
+
+    const rosterHtml = snapshot.players
+      .map((p) => {
+        const hpStr = p.alive ? '♥'.repeat(p.hp) + '♡'.repeat(Math.max(0, p.maxHp - p.hp)) : '—';
+        const callBadge =
+          p.marketCall === 'HIGHER' ? ' ▲' : p.marketCall === 'LOWER' ? ' ▼' : '';
+        return `
+          <div class="roster-row ${p.alive ? '' : 'dead'}">
+            <span class="roster-name">
+              <span class="color-dot" style="background:${p.color}"></span>
+              ${p.name}${callBadge}
+            </span>
+            <span class="roster-hp" style="color:${p.alive ? p.color : '#666'}">${hpStr}</span>
+          </div>
+        `;
+      })
+      .join('');
+
+    const showLobbyModal =
+      !game ||
+      game.status === 'Created' ||
+      game.status === 'Finished' ||
+      game.status === 'Settled';
+
+    const modalHtml = showLobbyModal ? this.buildOnChainModalHtml(state, lobby, game) : '';
+
+    const localSlotIdx =
+      game && wallet.publicKey ? game.players.indexOf(wallet.publicKey) : -1;
+    const localPred = localSlotIdx >= 0 && game ? game.predictions[localSlotIdx] : 0;
+    const localLives = localSlotIdx >= 0 && game ? game.lives[localSlotIdx] : 0;
+
+    const liveControlsHtml =
+      game && game.status === 'Live'
+        ? this.buildOnChainLiveControlsHtml(state, game, localSlotIdx, localLives, localPred)
+        : '';
+
+    const txLinkHtml = state.lastTx
+      ? `<a class="tx-link hud-interactive" href="${explorerTxUrl(state.lastTx.signature)}" target="_blank" rel="noreferrer">
+           ${state.lastTx.layer}: ${state.lastTx.label} (${state.lastTx.signature.slice(0, 6)}…) ↗
+         </a>`
+      : '';
+
+    const erBadge = state.delegation.isDelegated
+      ? `<span class="tag er-tag">ER: ${state.delegation.fqdn ?? 'delegated'}</span>`
+      : `<span class="tag">BASE DEVNET</span>`;
+
+    const oracleSub = state.oraclePrice
+      ? `ORACLE SOL/USD • SLOT ${state.oraclePrice.postedSlot.toString()}`
+      : 'MAGICBLOCK SOL/USD FEED';
+
+    this.root.innerHTML = `
+      <div class="top-bar">
+        <div class="brand-ticker">
+          <div class="brand-title">BATTLEWAY</div>
+          <div class="divider-v"></div>
+          <div>
+            <div class="ticker-pair">${oracleSub}</div>
+            <div class="ticker-price-row">
+              <span class="ticker-price ${isBull ? 'bull' : 'bear'}">$${snapshot.currentPrice.toFixed(2)}</span>
+              <span class="ticker-delta ${isBull ? 'bull-bg' : 'bear-bg'}">
+                ${isBull ? '▲' : '▼'} ${deltaPct >= 0 ? '+' : ''}${deltaPct.toFixed(2)}%
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div class="timer-card">
+          <div class="phase-badge ${game?.phase === 'Committing' ? 'gate' : ''}">${phaseLabel}</div>
+          <div class="timer-value">${timerText}</div>
+        </div>
+
+        <div class="top-right">
+          <div class="top-actions hud-interactive">
+            ${this.modeSwitchHtml('DEVNET')}
+            <button id="btn-wallet" class="wallet-btn ${wallet.connected ? 'connected' : ''}">
+              ${wallet.connected && wallet.publicKey ? shortKey(wallet.publicKey, 4) : 'CONNECT WALLET'}
+            </button>
+            <button id="btn-mute" class="mute-btn">${muted ? '🔇' : '🔊'}</button>
+          </div>
+          <div class="roster-card">
+            ${rosterHtml}
+          </div>
+        </div>
+      </div>
+
+      <div class="center-stage">
+        <div class="feed-banner">${this.lastFeed}</div>
+        ${state.lastError ? `<div class="feed-banner error-banner">${state.lastError}</div>` : ''}
+        ${liveControlsHtml}
+      </div>
+
+      <div class="bottom-bar">
+        <div class="player-card hud-interactive" style="min-width:290px;">
+          <div class="hp-label">
+            <span>${wallet.connected && wallet.publicKey ? shortKey(wallet.publicKey, 4) : 'NO WALLET'}</span>
+            <span>${wallet.solBalance.toFixed(3)} SOL • ${formatTokenAmount(wallet.usdcBalance)} USDC</span>
+          </div>
+          <div class="powerup-tags" style="margin-bottom:8px; flex-wrap:wrap;">
+            ${erBadge}
+            ${txLinkHtml}
+          </div>
+          <div class="combat-bar">
+            <button id="btn-back-lobbies" class="secondary-btn" style="flex:1; padding:6px 10px; font-size:11px;">
+              LOBBIES
+            </button>
+            <button id="btn-toggle-keeper" class="combat-btn shot ${state.autoKeeper ? '' : 'cooldown'}" style="flex:1;">
+              KEEPER: ${state.autoKeeper ? 'ON' : 'OFF'}
+            </button>
+            <button id="btn-refresh" class="secondary-btn" style="padding:6px 10px; font-size:11px;">
+              ↻
+            </button>
+          </div>
+        </div>
+
+        <div class="controls-guide">
+          <span>Program <a class="tx-link" href="${explorerAccountUrl(BATTLEWAY_CONFIG.programId)}" target="_blank" rel="noreferrer">${shortKey(BATTLEWAY_CONFIG.programId, 4)}</a></span>
+          <span>Config <a class="tx-link" href="${explorerAccountUrl(BATTLEWAY_CONFIG.configPda)}" target="_blank" rel="noreferrer">${shortKey(BATTLEWAY_CONFIG.configPda, 4)}</a></span>
+          <span>Stake: ${formatTokenAmount(state.config?.stakeAmount ?? BATTLEWAY_CONFIG.stakeAmount)} USDC</span>
+          <span>Fee: ${(state.config?.feeBps ?? BATTLEWAY_CONFIG.feeBps) / 100}%</span>
+        </div>
+      </div>
+
+      ${modalHtml}
+    `;
+
+    this.wireModeSwitch();
+    this.wireOnChainEvents(state);
+  }
+
+  private buildOnChainLiveControlsHtml(
+    state: OnChainViewState,
+    game: BattlewayGameAccount,
+    localSlotIdx: number,
+    localLives: number,
+    localPred: number
+  ): string {
+    const busy = Boolean(state.pendingAction);
+    const now = state.nowSecs;
+    const roundRemaining = Math.max(0, game.roundEndsAt - now);
+
+    if (game.phase === 'Committing') {
+      const canPredict = localSlotIdx >= 0 && localLives > 0 && localPred === 0 && now < game.commitDeadline;
+      const canLock = now >= game.commitDeadline;
+      return `
+        <div class="gate-prompt hud-interactive">
+          <div class="gate-prompt-title">WINDOW #${game.windowIndex} — PREDICT SOL/USD (${roundRemaining}s LEFT IN ROUND)</div>
+          <div class="gate-prompt-options">
+            <button id="btn-oc-up" class="gate-btn long ${localPred === DIRECTION_UP ? 'selected' : ''}" ${!canPredict || busy ? 'disabled' : ''}>
+              ▲ UP [W/↑] ${localPred === DIRECTION_UP ? '✓' : ''}
+            </button>
+            <button id="btn-oc-down" class="gate-btn short ${localPred === DIRECTION_DOWN ? 'selected' : ''}" ${!canPredict || busy ? 'disabled' : ''}>
+              ▼ DOWN [S/↓] ${localPred === DIRECTION_DOWN ? '✓' : ''}
+            </button>
+            <button id="btn-oc-lock" class="secondary-btn" ${!canLock || busy ? 'disabled' : ''}>
+              LOCK WINDOW
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    if (game.phase === 'Moving') {
+      const canSettle = now >= game.settleAt;
+      const openUsd = game.openPrice > 0n ? (Number(game.openPrice) / 1e8).toFixed(2) : '--';
+      return `
+        <div class="gate-prompt hud-interactive">
+          <div class="gate-prompt-title">WINDOW #${game.windowIndex} LOCKED @ $${openUsd} — SETTLE IN ${Math.max(0, game.settleAt - now)}s</div>
+          <div class="gate-prompt-options">
+            <button id="btn-oc-settle" class="play-again-btn" style="width:auto; padding:10px 22px;" ${!canSettle || busy ? 'disabled' : ''}>
+              ${canSettle ? 'SETTLE WINDOW' : `WAITING (${Math.max(0, game.settleAt - now)}s)`}
+            </button>
+          </div>
+        </div>
+      `;
+    }
+
+    // Idle between windows
+    const canOpenNext = now + BATTLEWAY_CONFIG.predictSecs + BATTLEWAY_CONFIG.minMoveSecs <= game.roundEndsAt;
+    const canTimeout = now >= game.roundEndsAt;
+    const lastSettle = game.settlePrice > 0n ? `$${(Number(game.settlePrice) / 1e8).toFixed(2)}` : '--';
+    return `
+      <div class="gate-prompt hud-interactive">
+        <div class="gate-prompt-title">WINDOW #${game.windowIndex} SETTLED (${lastSettle}) — ${roundRemaining}s LEFT</div>
+        <div class="gate-prompt-options">
+          ${
+            canOpenNext
+              ? `<button id="btn-oc-open" class="play-again-btn" style="width:auto; padding:10px 22px;" ${busy ? 'disabled' : ''}>OPEN WINDOW #${game.windowIndex + 1}</button>`
+              : `<button id="btn-oc-timeout" class="play-again-btn" style="width:auto; padding:10px 22px;" ${!canTimeout || busy ? 'disabled' : ''}>${canTimeout ? 'FINISH TIMEOUT' : `ROUND ENDS IN ${roundRemaining}s`}</button>`
+          }
+        </div>
+      </div>
+    `;
+  }
+
+  private buildOnChainModalHtml(
+    state: OnChainViewState,
+    lobby: BattlewayLobbyAccount | null,
+    game: BattlewayGameAccount | null
+  ): string {
+    const busy = Boolean(state.pendingAction);
+    const walletPk = state.wallet.publicKey;
+    const stakeFormatted = formatTokenAmount(state.config?.stakeAmount ?? BATTLEWAY_CONFIG.stakeAmount);
+
+    const headerMeta = `
+      <div class="lobby-meta" style="flex-wrap:wrap;">
+        <span>PROGRAM: <a class="tx-link" href="${explorerAccountUrl(BATTLEWAY_CONFIG.programId)}" target="_blank" rel="noreferrer">${shortKey(BATTLEWAY_CONFIG.programId, 4)}</a></span>
+        <span>STAKE: <strong>${stakeFormatted} USDC</strong></span>
+        <span>FEE: <strong>${(state.config?.feeBps ?? BATTLEWAY_CONFIG.feeBps) / 100}%</strong></span>
+        <span>LOBBIES: <strong>${state.config?.lobbyCount.toString() ?? '0'}</strong></span>
+      </div>
+    `;
+
+    // Lobby browser view (no lobby selected)
+    if (!lobby) {
+      const rows = state.lobbies.length
+        ? state.lobbies
+            .map(
+              (l) => `
+                <div class="lobby-row">
+                  <div>
+                    <strong>LOBBY #${l.id.toString()}</strong>
+                    <span class="lobby-status-pill ${l.status.toLowerCase()}">${l.status}</span>
+                    <div class="lobby-row-sub">${l.joined}/5 players • creator ${shortKey(l.creator, 3)}</div>
+                  </div>
+                  <button class="secondary-btn" data-select-lobby="${l.id.toString()}" style="padding:7px 12px;">
+                    OPEN
+                  </button>
+                </div>
+              `
+            )
+            .join('')
+        : `<div class="lobby-empty">No lobbies created on devnet yet. Create Lobby #0 to begin!</div>`;
+
+      return `
+        <div class="modal-backdrop">
+          <div class="modal-card" style="width:min(94vw, 540px)">
+            <div class="modal-title" style="color:var(--cyan)">BATTLEWAY // DEVNET</div>
+            <div class="modal-sub">
+              Live Solana Devnet + MagicBlock Ephemeral Rollups (${state.statusText})
+            </div>
+            ${headerMeta}
+            <div class="modal-actions" style="margin-bottom:12px;">
+              ${
+                !state.wallet.connected
+                  ? `<button id="btn-modal-wallet" class="play-again-btn" style="flex:1">CONNECT WALLET</button>`
+                  : `<button id="btn-create-lobby" class="play-again-btn" style="flex:1" ${busy ? 'disabled' : ''}>${state.pendingAction === 'Create Lobby' ? 'CREATING…' : '+ CREATE LOBBY'}</button>`
+              }
+              <button id="btn-modal-refresh" class="secondary-btn">↻ REFRESH</button>
+              <button class="secondary-btn" data-mode="LOCAL">LOCAL</button>
+            </div>
+            <div class="lobby-list">${rows}</div>
+            <div class="modal-footer-links">
+              <a class="tx-link" href="${explorerTxUrl(BATTLEWAY_CONFIG.initConfigTx)}" target="_blank" rel="noreferrer">init_config tx ↗</a>
+              <a class="tx-link" href="${explorerAccountUrl(BATTLEWAY_CONFIG.configPda)}" target="_blank" rel="noreferrer">Config PDA ↗</a>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // Selected Lobby / Game view
+    const alreadyJoined = Boolean(
+      walletPk && lobby.players.slice(0, lobby.joined).includes(walletPk)
+    );
+    const slotsHtml = lobby.players
+      .map((pk, idx) => {
+        const filled = idx < lobby.joined && pk !== DEFAULT_PUBKEY_STR;
+        const isYou = filled && pk === walletPk;
+        const lives = game ? game.lives[idx] : filled ? 3 : 0;
+        const winner =
+          game && (game.status === 'Finished' || game.status === 'Settled')
+            ? (game.winnersMask & (1 << idx)) !== 0
+            : false;
+        return `
+          <div class="standing-item ${isYou ? 'local' : ''}">
+            <span>#${idx + 1} ${filled ? `${shortKey(pk, 5)}${isYou ? ' (YOU)' : ''}` : 'OPEN SLOT'}</span>
+            <span>${winner ? '🏆 WINNER' : game ? `♥ ${lives}/3` : filled ? 'JOINED' : 'WAITING'}</span>
+          </div>
+        `;
+      })
+      .join('');
+
+    let actionHtml = '';
+    if (!state.wallet.connected) {
+      actionHtml = `<button id="btn-modal-wallet" class="play-again-btn">CONNECT WALLET TO ACT</button>`;
+    } else if (!game) {
+      if (lobby.status === 'Waiting') {
+        if (!alreadyJoined) {
+          actionHtml = `<button id="btn-join-lobby" class="play-again-btn" ${busy ? 'disabled' : ''}>${busy ? state.pendingAction : `JOIN LOBBY (${stakeFormatted} USDC)`}</button>`;
+        } else {
+          actionHtml = `<div class="feed-banner">WAITING FOR ${5 - lobby.joined} MORE PLAYER(S) TO JOIN…</div>`;
+        }
+      } else if (lobby.status === 'Active') {
+        actionHtml = `
+          <div class="modal-actions" style="margin-bottom:10px; justify-content:center;">
+            <button class="lvl-pill ${state.selectedIntervalSecs === 5 ? 'active' : ''}" data-interval="5">5s WINDOW</button>
+            <button class="lvl-pill ${state.selectedIntervalSecs === 10 ? 'active' : ''}" data-interval="10">10s WINDOW</button>
+          </div>
+          <button id="btn-start-game" class="play-again-btn" ${busy || !alreadyJoined ? 'disabled' : ''}>
+            ${alreadyJoined ? (busy ? state.pendingAction : `START GAME (${state.selectedIntervalSecs}s)`) : 'ONLY JOINED PLAYERS CAN START'}
+          </button>
+        `;
+      } else {
+        actionHtml = `<div class="feed-banner">LOBBY ${lobby.status.toUpperCase()}</div>`;
+      }
+    } else if (game.status === 'Created' && !state.delegation.isDelegated) {
+      actionHtml = `<button id="btn-delegate-game" class="play-again-btn" ${busy || !alreadyJoined ? 'disabled' : ''}>${busy ? state.pendingAction : 'DELEGATE GAME TO MAGICBLOCK ER'}</button>`;
+    } else if (game.status === 'Created' && state.delegation.isDelegated) {
+      actionHtml = `<button id="btn-oc-open" class="play-again-btn" ${busy ? 'disabled' : ''}>${busy ? state.pendingAction : 'OPEN WINDOW #1 (ON ER)'}</button>`;
+    } else if (game.status === 'Finished' && state.delegation.isDelegated) {
+      actionHtml = `<button id="btn-oc-finalize" class="play-again-btn" ${busy ? 'disabled' : ''}>${busy ? state.pendingAction : 'FINALIZE (COMMIT & UNDELEGATE)'}</button>`;
+    } else if (game.status === 'Finished' && !state.delegation.isDelegated) {
+      actionHtml = `<button id="btn-oc-payout" class="play-again-btn" ${busy ? 'disabled' : ''}>${busy ? state.pendingAction : 'SETTLE PAYOUT (BASE LAYER)'}</button>`;
+    } else {
+      actionHtml = `<div class="feed-banner" style="color:var(--emerald)">MATCH SETTLED ON-CHAIN!</div>`;
+    }
+
+    return `
+      <div class="modal-backdrop">
+        <div class="modal-card" style="width:min(94vw, 520px)">
+          <div class="modal-title" style="color:var(--cyan)">
+            LOBBY #${lobby.id.toString()} ${game ? `• ${game.status.toUpperCase()}` : `• ${lobby.status.toUpperCase()}`}
+          </div>
+          <div class="modal-sub">
+            Pot: <strong>${formatTokenAmount(lobby.stakeAmount * 5n)} USDC</strong> •
+            ${state.delegation.isDelegated ? `ER: <strong>${state.delegation.fqdn}</strong>` : 'Layer: <strong>Solana Devnet Base</strong>'}
+          </div>
+          <div class="standings-list">${slotsHtml}</div>
+          ${actionHtml}
+          <div class="modal-actions" style="margin-top:12px;">
+            <button id="btn-modal-back" class="secondary-btn" style="flex:1">← ALL LOBBIES</button>
+            <button id="btn-modal-refresh" class="secondary-btn">↻</button>
+            <button class="secondary-btn" data-mode="LOCAL">LOCAL</button>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  private wireOnChainEvents(state: OnChainViewState): void {
+    const toggleWallet = () => {
+      this.engine.audio.unlock();
+      if (state.wallet.connected) {
+        void this.onChain.disconnectWallet();
+      } else {
+        void this.onChain.connectWallet();
+      }
+    };
+
+    this.root.querySelector('#btn-wallet')?.addEventListener('click', toggleWallet);
+    this.root.querySelector('#btn-modal-wallet')?.addEventListener('click', () => {
+      this.engine.audio.unlock();
+      void this.onChain.connectWallet();
+    });
+    this.root.querySelector('#btn-mute')?.addEventListener('click', () => {
+      this.engine.audio.setMuted(!this.engine.audio.isMuted());
+    });
+    this.root.querySelector('#btn-refresh')?.addEventListener('click', () => {
+      void this.onChain.refreshAll();
+    });
+    this.root.querySelector('#btn-modal-refresh')?.addEventListener('click', () => {
+      void this.onChain.refreshAll();
+    });
+    this.root.querySelector('#btn-back-lobbies')?.addEventListener('click', () => {
+      this.onChain.selectLobby(null);
+    });
+    this.root.querySelector('#btn-modal-back')?.addEventListener('click', () => {
+      this.onChain.selectLobby(null);
+    });
+    this.root.querySelector('#btn-toggle-keeper')?.addEventListener('click', () => {
+      this.onChain.setAutoKeeper(!state.autoKeeper);
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-select-lobby]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.selectLobby ?? null;
+        this.onChain.selectLobby(id);
+      });
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-interval]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const secs = btn.dataset.interval === '10' ? 10 : 5;
+        this.onChain.setIntervalSecs(secs);
+      });
+    });
+
+    this.root.querySelector('#btn-create-lobby')?.addEventListener('click', () => {
+      void this.onChain.createLobby();
+    });
+    this.root.querySelector('#btn-join-lobby')?.addEventListener('click', () => {
+      if (state.selectedLobbyId) void this.onChain.joinLobby(state.selectedLobbyId);
+    });
+    this.root.querySelector('#btn-start-game')?.addEventListener('click', () => {
+      void this.onChain.startGame(state.selectedIntervalSecs);
+    });
+    this.root.querySelector('#btn-delegate-game')?.addEventListener('click', () => {
+      void this.onChain.delegateGame();
+    });
+    this.root.querySelector('#btn-oc-open')?.addEventListener('click', () => {
+      void this.onChain.openWindow();
+    });
+    this.root.querySelector('#btn-oc-up')?.addEventListener('click', () => {
+      void this.onChain.predict('HIGHER');
+    });
+    this.root.querySelector('#btn-oc-down')?.addEventListener('click', () => {
+      void this.onChain.predict('LOWER');
+    });
+    this.root.querySelector('#btn-oc-lock')?.addEventListener('click', () => {
+      void this.onChain.lockWindow();
+    });
+    this.root.querySelector('#btn-oc-settle')?.addEventListener('click', () => {
+      void this.onChain.settleWindow();
+    });
+    this.root.querySelector('#btn-oc-timeout')?.addEventListener('click', () => {
+      void this.onChain.finishTimeout();
+    });
+    this.root.querySelector('#btn-oc-finalize')?.addEventListener('click', () => {
+      void this.onChain.finalizeGame();
+    });
+    this.root.querySelector('#btn-oc-payout')?.addEventListener('click', () => {
+      void this.onChain.settlePayout();
+    });
+  }
+
   private buildLobbyModalHtml(snapshot: RoomSnapshot): string {
     const isHost = this.simulator.isHost();
     const humans = this.simulator.getHumanCount();
@@ -324,11 +824,14 @@ export class HudOverlay {
             <button id="btn-toggle-npcs" class="secondary-btn" style="flex:1">NPCs: ${npcsOn ? 'ON' : 'OFF'}</button>
           </div>
 
-          ${
-            isHost
-              ? `<button id="btn-start-match" class="play-again-btn">START MATCH (LVL ${snapshot.level})</button>`
-              : `<div class="feed-banner" style="margin-top:8px;">WAITING FOR HOST TO START MATCH...</div>`
-          }
+          <div class="modal-actions">
+            ${
+              isHost
+                ? `<button id="btn-start-match" class="play-again-btn" style="flex:2">START MATCH (LVL ${snapshot.level})</button>`
+                : `<div class="feed-banner" style="flex:2;">WAITING FOR HOST TO START…</div>`
+            }
+            <button id="btn-switch-devnet-modal" class="next-lvl-btn" style="flex:1" data-mode="DEVNET">DEVNET</button>
+          </div>
         </div>
       </div>
     `;

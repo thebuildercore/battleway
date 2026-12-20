@@ -11,7 +11,8 @@ test-ledger
 /web
 /docs
 
-# Local project memory / reference docs
+# Local project memory / reference docs (only the client handoff is tracked)
 /context.md
-/doc
+/doc/*
+!/doc/interface.md
 dist/

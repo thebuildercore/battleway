@@ -1,0 +1,23 @@
+[package]
+name = "battleway-magicsvm-test"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["lib"]
+
+[dependencies]
+magicsvm = "=0.3.1"
+solana-account = "4.3.1"
+solana-address = "~2.6.1"
+solana-instruction = "~3.4.0"
+solana-keypair = "3.1.2"
+solana-message = "4.2.4"
+solana-rent = "~4.3.0"
+solana-sdk-ids = "3.1.0"
+solana-signer = "3.0.1"
+solana-transaction = "4.1.5"
+
+# Standalone crate: MagicSVM needs a newer toolchain than the Anchor build and
+# must not become part of the program workspace.
+[workspace]

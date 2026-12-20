@@ -7,6 +7,6 @@
     "target": "es2020",
     "esModuleInterop": true
   },
-  "include": ["tests/**/*.ts", "target/types/**/*.ts"],
+  "include": ["tests/**/*.ts", "migrations/**/*.ts", "target/types/**/*.ts"],
   "exclude": ["node_modules", "web", "game", "docs"]
 }

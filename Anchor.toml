@@ -8,6 +8,9 @@ skip-lint = false
 [programs.localnet]
 battleway = "9wesReTBZH3HYvPKsowdCshZacyVpcmXufg6jhm4Wgg7"
 
+[programs.devnet]
+battleway = "9wesReTBZH3HYvPKsowdCshZacyVpcmXufg6jhm4Wgg7"
+
 [provider]
 cluster = "localnet"
 wallet = "~/.config/solana/id.json"

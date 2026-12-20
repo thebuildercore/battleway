@@ -56,10 +56,17 @@ const engine = new GameEngine(container, {
   },
 });
 
+let lastLocalHudTime = 0;
+let lastLocalPhase = '';
+
 simulator = new LocalMatchSimulator(
   engine,
   (snapshot, feedMessage) => {
-    if (mode === 'LOCAL') {
+    if (mode !== 'LOCAL') return;
+    const now = performance.now();
+    if (feedMessage || snapshot.phase !== lastLocalPhase || now - lastLocalHudTime >= 110) {
+      lastLocalHudTime = now;
+      lastLocalPhase = snapshot.phase;
       hud.renderLocal(snapshot, feedMessage);
     }
   },

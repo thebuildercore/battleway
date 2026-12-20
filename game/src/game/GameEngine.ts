@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { AssetLibrary } from './AssetLibrary';
 import { AudioSynth } from './AudioSynth';
 import {
   CandleGateEntity,
@@ -7,6 +9,7 @@ import {
   ParticleSystem,
   ProjectileEntity,
   RunnerEntity,
+  SkyDome,
   TrackSystem,
 } from './Entities';
 import { LANE_COUNT, RUN_SPEED, laneToX } from './constants';
@@ -25,6 +28,7 @@ export class GameEngine {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private renderer: THREE.WebGLRenderer;
+  private skyDome: SkyDome;
   private track: TrackSystem;
   private particles: ParticleSystem;
   private candleGate: CandleGateEntity;
@@ -57,37 +61,61 @@ export class GameEngine {
     this.container = container;
     this.callbacks = callbacks;
 
-    // Scene setup
+    // Preload all CC0 GLB models and textures right away
+    AssetLibrary.get().preloadAll();
+
+    // Bright daylight urban scene setup
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x04050d);
-    this.scene.fog = new THREE.FogExp2(0x04050d, 0.011);
+    this.scene.background = new THREE.Color(0x9fd8ff);
+    this.scene.fog = new THREE.Fog(0x9fd8ff, 58, 165);
+
+    this.skyDome = new SkyDome();
+    this.scene.add(this.skyDome.mesh);
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
     const aspect = width / height;
-    this.camera = new THREE.PerspectiveCamera(aspect < 0.85 ? 74 : 60, aspect, 0.1, 260);
+    this.camera = new THREE.PerspectiveCamera(aspect < 0.85 ? 74 : 58, aspect, 0.1, 320);
     if (aspect < 0.85) {
       this.baseCameraPos.set(0, 7.2, 13.8);
     }
     this.camera.position.copy(this.baseCameraPos);
-    this.camera.lookAt(0, 1.4, -14);
+    this.camera.lookAt(0, 1.8, -14);
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setSize(width, height);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.1;
     container.appendChild(this.renderer.domElement);
 
-    // Lighting
-    const ambient = new THREE.AmbientLight(0x8a9eff, 0.75);
-    this.scene.add(ambient);
+    // Subtle PBR environment reflections for metallic rails & buildings
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
 
-    const dirLight = new THREE.DirectionalLight(0x00f5d4, 1.6);
-    dirLight.position.set(8, 18, 10);
-    this.scene.add(dirLight);
+    // Crisp sunlit hemisphere + warm directional sunlight with shadows
+    const hemi = new THREE.HemisphereLight(0xbbe4ff, 0x9c8873, 1.15);
+    this.scene.add(hemi);
 
-    const rimLight = new THREE.DirectionalLight(0xff2a85, 1.2);
-    rimLight.position.set(-10, 10, -14);
-    this.scene.add(rimLight);
+    const sunLight = new THREE.DirectionalLight(0xfff4d4, 2.2);
+    sunLight.position.set(18, 32, 16);
+    sunLight.castShadow = true;
+    sunLight.shadow.mapSize.set(1024, 1024);
+    sunLight.shadow.camera.near = 2;
+    sunLight.shadow.camera.far = 120;
+    sunLight.shadow.camera.left = -26;
+    sunLight.shadow.camera.right = 26;
+    sunLight.shadow.camera.top = 36;
+    sunLight.shadow.camera.bottom = -42;
+    sunLight.shadow.bias = -0.0005;
+    this.scene.add(sunLight);
+
+    const fillLight = new THREE.DirectionalLight(0x90e0ef, 0.65);
+    fillLight.position.set(-16, 12, -20);
+    this.scene.add(fillLight);
 
     // World entities
     this.track = new TrackSystem();
@@ -120,11 +148,12 @@ export class GameEngine {
 
     // Sync runners
     const activePlayerIds = new Set<string>();
-    for (const p of snapshot.players) {
+    for (let idx = 0; idx < snapshot.players.length; idx++) {
+      const p = snapshot.players[idx];
       activePlayerIds.add(p.id);
       let entity = this.runners.get(p.id);
       if (!entity) {
-        entity = new RunnerEntity(p);
+        entity = new RunnerEntity(p, idx);
         this.runners.set(p.id, entity);
         this.track.group.add(entity.group);
       }
@@ -275,9 +304,10 @@ export class GameEngine {
   public setLevelTheme(level: LevelConfig): void {
     this.trackSpeed = level.speed;
     this.track.applyLevelTheme(level);
+    this.skyDome.applyLevel(level.level);
     const fogColor = new THREE.Color(level.fogColor);
     this.scene.background = fogColor;
-    this.scene.fog = new THREE.FogExp2(level.fogColor, 0.011);
+    this.scene.fog = new THREE.Fog(level.fogColor, 58, 165);
   }
 
   /**
@@ -500,9 +530,10 @@ export class GameEngine {
 
     // Update runners
     if (this.snapshot) {
+      const isLobby = this.snapshot.phase === 'LOBBY';
       for (const p of this.snapshot.players) {
         const entity = this.runners.get(p.id);
-        entity?.sync(p, dt, this.camera.position);
+        entity?.sync(p, dt, this.camera.position, isLobby);
       }
     }
 

@@ -1,0 +1,885 @@
+{
+    "address": "Bway111111111111111111111111111111111111111",
+    "metadata": {
+        "name": "battleway",
+        "version": "0.1.0",
+        "spec": "0.1.0",
+        "description": "Battleway 3D Multiplayer PvP Endless-Runner & Candle Gate Market Game (Solana + MagicBlock Ephemeral Rollups compatible)"
+    },
+    "instructions": [
+        {
+            "name": "create_room",
+            "docs": [
+                "Initialize a new Battleway match room PDA in Lobby state."
+            ],
+            "discriminator": [
+                130,
+                166,
+                32,
+                2,
+                247,
+                120,
+                178,
+                53
+            ],
+            "accounts": [
+                {
+                    "name": "host",
+                    "writable": true,
+                    "signer": true
+                },
+                {
+                    "name": "room",
+                    "writable": true,
+                    "pda": {
+                        "seeds": [
+                            {
+                                "kind": "const",
+                                "value": [
+                                    114,
+                                    111,
+                                    111,
+                                    109
+                                ]
+                            },
+                            {
+                                "kind": "arg",
+                                "path": "room_id"
+                            }
+                        ]
+                    }
+                },
+                {
+                    "name": "system_program",
+                    "address": "11111111111111111111111111111111"
+                }
+            ],
+            "args": [
+                {
+                    "name": "room_id",
+                    "type": "string"
+                },
+                {
+                    "name": "level",
+                    "type": "u8"
+                },
+                {
+                    "name": "entry_fee_lamports",
+                    "type": "u64"
+                },
+                {
+                    "name": "start_price_e6",
+                    "type": "u64"
+                }
+            ]
+        },
+        {
+            "name": "join_room",
+            "docs": [
+                "Join an existing Battleway room as a human runner (up to 6 players)."
+            ],
+            "discriminator": [
+                107,
+                112,
+                18,
+                38,
+                56,
+                173,
+                60,
+                128
+            ],
+            "accounts": [
+                {
+                    "name": "player",
+                    "writable": true,
+                    "signer": true
+                },
+                {
+                    "name": "room",
+                    "writable": true
+                }
+            ],
+            "args": [
+                {
+                    "name": "room_id",
+                    "type": "string"
+                },
+                {
+                    "name": "display_name",
+                    "type": "string"
+                }
+            ]
+        },
+        {
+            "name": "start_match",
+            "docs": [
+                "Transition room from Lobby to Brawl phase and lock start price."
+            ],
+            "discriminator": [
+                119,
+                250,
+                148,
+                224,
+                11,
+                189,
+                102,
+                41
+            ],
+            "accounts": [
+                {
+                    "name": "host",
+                    "signer": true
+                },
+                {
+                    "name": "room",
+                    "writable": true
+                }
+            ],
+            "args": [
+                {
+                    "name": "room_id",
+                    "type": "string"
+                },
+                {
+                    "name": "start_price_e6",
+                    "type": "u64"
+                }
+            ]
+        },
+        {
+            "name": "delegate_room",
+            "docs": [
+                "Delegate RoomAccount PDA to MagicBlock Ephemeral Rollup for sub-50ms gasless gameplay."
+            ],
+            "discriminator": [
+                72,
+                198,
+                236,
+                18,
+                122,
+                62,
+                191,
+                44
+            ],
+            "accounts": [
+                {
+                    "name": "payer",
+                    "writable": true,
+                    "signer": true
+                },
+                {
+                    "name": "room",
+                    "writable": true
+                },
+                {
+                    "name": "delegation_program"
+                }
+            ],
+            "args": [
+                {
+                    "name": "room_id",
+                    "type": "string"
+                }
+            ]
+        },
+        {
+            "name": "move_lane",
+            "docs": [
+                "Dash laterally to target_lane (0..4) and resolve shoulder-check knockback."
+            ],
+            "discriminator": [
+                45,
+                92,
+                17,
+                204,
+                142,
+                77,
+                19,
+                88
+            ],
+            "accounts": [
+                {
+                    "name": "player",
+                    "signer": true
+                },
+                {
+                    "name": "room",
+                    "writable": true
+                }
+            ],
+            "args": [
+                {
+                    "name": "room_id",
+                    "type": "string"
+                },
+                {
+                    "name": "target_lane",
+                    "type": "u8"
+                }
+            ]
+        },
+        {
+            "name": "player_action",
+            "docs": [
+                "Perform Jump (clears ground lasers) or Slide during Brawl."
+            ],
+            "discriminator": [
+                164,
+                51,
+                211,
+                9,
+                195,
+                22,
+                118,
+                70
+            ],
+            "accounts": [
+                {
+                    "name": "player",
+                    "signer": true
+                },
+                {
+                    "name": "room",
+                    "writable": true
+                }
+            ],
+            "args": [
+                {
+                    "name": "room_id",
+                    "type": "string"
+                },
+                {
+                    "name": "action",
+                    "type": {
+                        "defined": {
+                            "name": "PlayerAction"
+                        }
+                    }
+                }
+            ]
+        },
+        {
+            "name": "player_attack",
+            "docs": [
+                "Execute melee Strike or ranged Neon Shot during Brawl."
+            ],
+            "discriminator": [
+                213,
+                14,
+                99,
+                181,
+                40,
+                127,
+                201,
+                55
+            ],
+            "accounts": [
+                {
+                    "name": "player",
+                    "signer": true
+                },
+                {
+                    "name": "room",
+                    "writable": true
+                }
+            ],
+            "args": [
+                {
+                    "name": "room_id",
+                    "type": "string"
+                },
+                {
+                    "name": "attack_type",
+                    "type": {
+                        "defined": {
+                            "name": "AttackType"
+                        }
+                    }
+                }
+            ]
+        },
+        {
+            "name": "pickup_crate",
+            "docs": [
+                "Claim a mystery crate power-up (Shockwave, Shield, or Boost2x)."
+            ],
+            "discriminator": [
+                88,
+                174,
+                33,
+                140,
+                212,
+                6,
+                95,
+                119
+            ],
+            "accounts": [
+                {
+                    "name": "player",
+                    "signer": true
+                },
+                {
+                    "name": "room",
+                    "writable": true
+                }
+            ],
+            "args": [
+                {
+                    "name": "room_id",
+                    "type": "string"
+                },
+                {
+                    "name": "crate_id",
+                    "type": "string"
+                },
+                {
+                    "name": "power_up",
+                    "type": {
+                        "defined": {
+                            "name": "PowerUpType"
+                        }
+                    }
+                }
+            ]
+        },
+        {
+            "name": "submit_market_call",
+            "docs": [
+                "Lock Higher (Long) or Lower (Short) during the 3-second Candle Gate window."
+            ],
+            "discriminator": [
+                199,
+                82,
+                114,
+                241,
+                63,
+                15,
+                168,
+                22
+            ],
+            "accounts": [
+                {
+                    "name": "player",
+                    "signer": true
+                },
+                {
+                    "name": "room",
+                    "writable": true
+                }
+            ],
+            "args": [
+                {
+                    "name": "room_id",
+                    "type": "string"
+                },
+                {
+                    "name": "direction",
+                    "type": {
+                        "defined": {
+                            "name": "MarketDirection"
+                        }
+                    }
+                }
+            ]
+        },
+        {
+            "name": "resolve_candle_gate",
+            "docs": [
+                "Settle Candle Gate against final oracle price (Pyth/Switchboard) and mark survivors."
+            ],
+            "discriminator": [
+                12,
+                189,
+                234,
+                71,
+                108,
+                165,
+                30,
+                144
+            ],
+            "accounts": [
+                {
+                    "name": "authority",
+                    "signer": true
+                },
+                {
+                    "name": "room",
+                    "writable": true
+                },
+                {
+                    "name": "price_feed"
+                }
+            ],
+            "args": [
+                {
+                    "name": "room_id",
+                    "type": "string"
+                },
+                {
+                    "name": "final_price_e6",
+                    "type": "u64"
+                }
+            ]
+        },
+        {
+            "name": "undelegate_room",
+            "docs": [
+                "Commit final Ephemeral Rollup room state back to Solana L1."
+            ],
+            "discriminator": [
+                240,
+                11,
+                79,
+                133,
+                52,
+                200,
+                164,
+                91
+            ],
+            "accounts": [
+                {
+                    "name": "payer",
+                    "writable": true,
+                    "signer": true
+                },
+                {
+                    "name": "room",
+                    "writable": true
+                },
+                {
+                    "name": "magic_context"
+                },
+                {
+                    "name": "magic_program"
+                }
+            ],
+            "args": [
+                {
+                    "name": "room_id",
+                    "type": "string"
+                }
+            ]
+        }
+    ],
+    "accounts": [
+        {
+            "name": "RoomAccount",
+            "discriminator": [
+                155,
+                211,
+                14,
+                92,
+                66,
+                178,
+                240,
+                13
+            ]
+        }
+    ],
+    "events": [
+        {
+            "name": "LaneMoved",
+            "discriminator": [
+                21,
+                104,
+                188,
+                52,
+                91,
+                210,
+                44,
+                17
+            ]
+        },
+        {
+            "name": "PlayerHit",
+            "discriminator": [
+                84,
+                19,
+                132,
+                207,
+                62,
+                115,
+                199,
+                8
+            ]
+        },
+        {
+            "name": "MarketCallLocked",
+            "discriminator": [
+                141,
+                223,
+                76,
+                15,
+                190,
+                88,
+                12,
+                65
+            ]
+        },
+        {
+            "name": "CandleGateResolved",
+            "discriminator": [
+                202,
+                47,
+                171,
+                93,
+                30,
+                144,
+                215,
+                60
+            ]
+        }
+    ],
+    "errors": [
+        {
+            "code": 6000,
+            "name": "RoomFull",
+            "msg": "Room already has 6 players."
+        },
+        {
+            "code": 6001,
+            "name": "InvalidPhase",
+            "msg": "Action not allowed in current match phase."
+        },
+        {
+            "code": 6002,
+            "name": "PlayerEliminated",
+            "msg": "Eliminated players cannot act."
+        },
+        {
+            "code": 6003,
+            "name": "InvalidLane",
+            "msg": "Lane index must be between 0 and 4."
+        },
+        {
+            "code": 6004,
+            "name": "AttackOnCooldown",
+            "msg": "Attack is still on cooldown."
+        },
+        {
+            "code": 6005,
+            "name": "UnauthorizedHost",
+            "msg": "Only the room host can perform this action."
+        }
+    ],
+    "types": [
+        {
+            "name": "RoomAccount",
+            "type": {
+                "kind": "struct",
+                "fields": [
+                    {
+                        "name": "room_id",
+                        "type": "string"
+                    },
+                    {
+                        "name": "host",
+                        "type": "pubkey"
+                    },
+                    {
+                        "name": "level",
+                        "type": "u8"
+                    },
+                    {
+                        "name": "phase",
+                        "type": {
+                            "defined": {
+                                "name": "MatchPhase"
+                            }
+                        }
+                    },
+                    {
+                        "name": "entry_fee_lamports",
+                        "type": "u64"
+                    },
+                    {
+                        "name": "start_price_e6",
+                        "type": "u64"
+                    },
+                    {
+                        "name": "current_price_e6",
+                        "type": "u64"
+                    },
+                    {
+                        "name": "started_at_ms",
+                        "type": "i64"
+                    },
+                    {
+                        "name": "players",
+                        "type": {
+                            "vec": {
+                                "defined": {
+                                    "name": "PlayerSlot"
+                                }
+                            }
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "name": "PlayerSlot",
+            "type": {
+                "kind": "struct",
+                "fields": [
+                    {
+                        "name": "authority",
+                        "type": "pubkey"
+                    },
+                    {
+                        "name": "name",
+                        "type": "string"
+                    },
+                    {
+                        "name": "is_bot",
+                        "type": "bool"
+                    },
+                    {
+                        "name": "lane",
+                        "type": "u8"
+                    },
+                    {
+                        "name": "hp",
+                        "type": "u8"
+                    },
+                    {
+                        "name": "alive",
+                        "type": "bool"
+                    },
+                    {
+                        "name": "has_shield",
+                        "type": "bool"
+                    },
+                    {
+                        "name": "active_power_up",
+                        "type": {
+                            "option": {
+                                "defined": {
+                                    "name": "PowerUpType"
+                                }
+                            }
+                        }
+                    },
+                    {
+                        "name": "score",
+                        "type": "u32"
+                    },
+                    {
+                        "name": "kills",
+                        "type": "u16"
+                    },
+                    {
+                        "name": "market_call",
+                        "type": {
+                            "option": {
+                                "defined": {
+                                    "name": "MarketDirection"
+                                }
+                            }
+                        }
+                    },
+                    {
+                        "name": "gate_outcome",
+                        "type": {
+                            "defined": {
+                                "name": "GateOutcome"
+                            }
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "name": "MatchPhase",
+            "type": {
+                "kind": "enum",
+                "variants": [
+                    {
+                        "name": "Lobby"
+                    },
+                    {
+                        "name": "Brawl"
+                    },
+                    {
+                        "name": "CandleGate"
+                    },
+                    {
+                        "name": "Finished"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "PowerUpType",
+            "type": {
+                "kind": "enum",
+                "variants": [
+                    {
+                        "name": "Shockwave"
+                    },
+                    {
+                        "name": "Shield"
+                    },
+                    {
+                        "name": "Boost2x"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "MarketDirection",
+            "type": {
+                "kind": "enum",
+                "variants": [
+                    {
+                        "name": "Higher"
+                    },
+                    {
+                        "name": "Lower"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "AttackType",
+            "type": {
+                "kind": "enum",
+                "variants": [
+                    {
+                        "name": "Strike"
+                    },
+                    {
+                        "name": "Shot"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "PlayerAction",
+            "type": {
+                "kind": "enum",
+                "variants": [
+                    {
+                        "name": "Jump"
+                    },
+                    {
+                        "name": "Slide"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "GateOutcome",
+            "type": {
+                "kind": "enum",
+                "variants": [
+                    {
+                        "name": "Pending"
+                    },
+                    {
+                        "name": "Survived"
+                    },
+                    {
+                        "name": "Liquidated"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "LaneMoved",
+            "type": {
+                "kind": "struct",
+                "fields": [
+                    {
+                        "name": "room_id",
+                        "type": "string"
+                    },
+                    {
+                        "name": "player",
+                        "type": "pubkey"
+                    },
+                    {
+                        "name": "target_lane",
+                        "type": "u8"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "PlayerHit",
+            "type": {
+                "kind": "struct",
+                "fields": [
+                    {
+                        "name": "room_id",
+                        "type": "string"
+                    },
+                    {
+                        "name": "attacker",
+                        "type": "pubkey"
+                    },
+                    {
+                        "name": "victim",
+                        "type": "pubkey"
+                    },
+                    {
+                        "name": "damage",
+                        "type": "u8"
+                    }
+                ]
+            }
+        },
+        {
+            "name": "MarketCallLocked",
+            "type": {
+                "kind": "struct",
+                "fields": [
+                    {
+                        "name": "room_id",
+                        "type": "string"
+                    },
+                    {
+                        "name": "player",
+                        "type": "pubkey"
+                    },
+                    {
+                        "name": "direction",
+                        "type": {
+                            "defined": {
+                                "name": "MarketDirection"
+                            }
+                        }
+                    }
+                ]
+            }
+        },
+        {
+            "name": "CandleGateResolved",
+            "type": {
+                "kind": "struct",
+                "fields": [
+                    {
+                        "name": "room_id",
+                        "type": "string"
+                    },
+                    {
+                        "name": "start_price_e6",
+                        "type": "u64"
+                    },
+                    {
+                        "name": "final_price_e6",
+                        "type": "u64"
+                    },
+                    {
+                        "name": "winning_direction",
+                        "type": {
+                            "defined": {
+                                "name": "MarketDirection"
+                            }
+                        }
+                    }
+                ]
+            }
+        }
+    ]
+}

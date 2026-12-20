@@ -10,7 +10,7 @@ pub mod state;
 
 use instructions::*;
 
-declare_id!("9wesReTBZH3HYvPKsowdCshZacyVpcmXufg6jhm4Wgg7");
+declare_id!("59EzMKfyRwBQbnnXr7wRPNovJ54WSAx1hxZyBu7iLx4m");
 
 #[ephemeral]
 #[program]

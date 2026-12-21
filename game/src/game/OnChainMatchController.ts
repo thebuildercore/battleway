@@ -1,4 +1,4 @@
-import { PublicKey } from '@solana/web3.js';
+import { Keypair, PublicKey } from '@solana/web3.js';
 import type { GameEngine } from '../game/GameEngine';
 import type { MarketDirection, RoomSnapshot } from '../game/types';
 import {
@@ -7,6 +7,7 @@ import {
   CONFIG_PDA,
   DEFAULT_PUBKEY_STR,
   buildCreateLobbyIx,
+  buildCreateSessionV2Ix,
   buildDelegateGameIx,
   buildFinalizeGameIx,
   buildFinishTimeoutIx,
@@ -21,6 +22,7 @@ import {
   deriveAta,
   deriveGamePda,
   deriveLobbyPda,
+  deriveSessionTokenPda,
   detectBrowserWallet,
   parseAnchorError,
 } from '../solana/BattlewayClient';
@@ -65,8 +67,15 @@ export class OnChainMatchController {
   private oraclePrice: OraclePriceData | null = null;
 
   private pendingAction: string | null = null;
-  private autoKeeper = false;
+  private autoKeeper = true;
+  private erKeypair: Keypair;
+  private sessionValidUntil: number | null = null;
   private selectedIntervalSecs: 5 | 10 = 5;
+  private localLane: number | null = null;
+  private localActionPose: 'NONE' | 'JUMP' | 'SLIDE' = 'NONE';
+  private localActionExpiresAtMs = 0;
+  private optimisticPred: 0 | 1 | 2 = 0;
+  private optimisticPredWindow = 0;
   private lastError: string | null = null;
   private lastTx: OnChainViewState['lastTx'] = null;
   private statusText = 'CONNECT WALLET OR BROWSE DEVNET LOBBIES';
@@ -81,6 +90,25 @@ export class OnChainMatchController {
     this.engine = engine;
     this.onUpdate = onUpdate;
     this.rpc = new BattlewayRpcClient();
+    this.erKeypair = OnChainMatchController.loadOrCreateSessionKeypair();
+  }
+
+  private static loadOrCreateSessionKeypair(): Keypair {
+    const storageKey = 'battleway_er_session_key_v1';
+    try {
+      const saved = window.sessionStorage?.getItem(storageKey);
+      if (saved) {
+        const bytes = Uint8Array.from(JSON.parse(saved) as number[]);
+        if (bytes.length === 64) {
+          return Keypair.fromSecretKey(bytes);
+        }
+      }
+      const kp = Keypair.generate();
+      window.sessionStorage?.setItem(storageKey, JSON.stringify(Array.from(kp.secretKey)));
+      return kp;
+    } catch {
+      return Keypair.generate();
+    }
   }
 
   public start(initialLobbyId?: string | null): void {
@@ -121,6 +149,9 @@ export class OnChainMatchController {
   public getViewState(): OnChainViewState {
     const selectedLobby =
       this.lobbies.find((l) => l.id.toString() === this.selectedLobbyId) ?? null;
+    const nowSecs = Math.floor(Date.now() / 1000);
+    const sessionActive =
+      this.sessionValidUntil !== null && this.sessionValidUntil > nowSecs + 15;
     return {
       wallet: {
         connected: Boolean(this.walletPubkey),
@@ -139,17 +170,52 @@ export class OnChainMatchController {
       oraclePrice: this.oraclePrice,
       pendingAction: this.pendingAction,
       autoKeeper: this.autoKeeper,
+      sessionActive,
+      sessionValidUntil: this.sessionValidUntil,
+      sessionSignerPubkey: this.erKeypair.publicKey.toBase58(),
       selectedIntervalSecs: this.selectedIntervalSecs,
       lastError: this.lastError,
       lastTx: this.lastTx,
       statusText: this.statusText,
-      nowSecs: Math.floor(Date.now() / 1000),
+      nowSecs,
     };
+  }
+
+  public handleLocalLaneMove(targetLane: number): void {
+    this.localLane = Math.max(0, Math.min(4, targetLane));
+    this.emit();
+  }
+
+  public handleLocalAction(action: 'JUMP' | 'SLIDE'): void {
+    this.localActionPose = action;
+    this.localActionExpiresAtMs = Date.now() + (action === 'JUMP' ? 680 : 550);
+    this.emit();
+  }
+
+  public handleLocalAttack(attackType: 'STRIKE' | 'SHOT'): void {
+    if (!this.walletPubkey) return;
+    if (attackType === 'STRIKE') {
+      const slot = this.game?.players.indexOf(this.walletPubkey) ?? 0;
+      const lane = this.localLane ?? (slot >= 0 ? slot : 0);
+      this.engine.emitCombatEvent({
+        type: 'STRIKE_SWING',
+        playerId: this.walletPubkey,
+        lane,
+      });
+    }
   }
 
   private emit(feedMessage?: string): void {
     if (feedMessage) {
       this.lastFeed = feedMessage;
+    }
+    const nowMs = Date.now();
+    if (this.localActionPose !== 'NONE' && nowMs >= this.localActionExpiresAtMs) {
+      this.localActionPose = 'NONE';
+    }
+    if (this.game && this.game.windowIndex !== this.optimisticPredWindow) {
+      this.optimisticPred = 0;
+      this.optimisticPredWindow = this.game.windowIndex;
     }
     const state = this.getViewState();
     const snapshot = mapOnChainGameToSnapshot(
@@ -157,7 +223,12 @@ export class OnChainMatchController {
       state.selectedLobby,
       this.oraclePrice,
       this.walletPubkey,
-      state.nowSecs
+      state.nowSecs,
+      {
+        lane: this.localLane,
+        actionPose: this.localActionPose,
+        optimisticPred: this.optimisticPred,
+      }
     );
     this.engine.syncRoomState(snapshot);
     this.onUpdate(snapshot, state, this.lastFeed);
@@ -242,6 +313,10 @@ export class OnChainMatchController {
     this.game = null;
     this.gameBaseOwner = null;
     this.delegation = { isDelegated: false, fqdn: null, erRpcUrl: null };
+    this.localLane = null;
+    this.localActionPose = 'NONE';
+    this.optimisticPred = 0;
+    this.optimisticPredWindow = 0;
     this.lastError = null;
     this.emit(lobbyId ? `SELECTED LOBBY #${lobbyId}` : 'BACK TO LOBBY BROWSER');
     if (lobbyId) {
@@ -260,14 +335,19 @@ export class OnChainMatchController {
   }
 
   private async refreshWalletBalances(): Promise<void> {
-    if (!this.walletPubkey) return;
+    if (!this.walletPubkey) {
+      this.sessionValidUntil = null;
+      return;
+    }
+    const ownerPk = new PublicKey(this.walletPubkey);
     const mintPk = this.config ? new PublicKey(this.config.mint) : new PublicKey(BATTLEWAY_CONFIG.mint);
-    const { solBalance, usdcBalance } = await this.rpc.fetchWalletBalances(
-      new PublicKey(this.walletPubkey),
-      mintPk
-    );
+    const [{ solBalance, usdcBalance }, validUntil] = await Promise.all([
+      this.rpc.fetchWalletBalances(ownerPk, mintPk),
+      this.rpc.fetchSessionTokenValidUntil(ownerPk, this.erKeypair.publicKey),
+    ]);
     this.solBalance = solBalance;
     this.usdcBalance = usdcBalance;
+    this.sessionValidUntil = validUntil;
   }
 
   public async refreshAll(): Promise<void> {
@@ -437,53 +517,122 @@ export class OnChainMatchController {
     throw new Error('No game selected.');
   }
 
+  private async runKeypairErTx(label: string, fn: () => Promise<string>): Promise<void> {
+    if (this.pendingAction) return;
+    this.lastError = null;
+    this.pendingAction = label;
+    this.emit(`${label.toUpperCase()}...`);
+    try {
+      const sig = await fn();
+      this.lastTx = { label, signature: sig, layer: 'ER', timestamp: Date.now() };
+      this.pendingAction = null;
+      this.emit(`${label.toUpperCase()} CONFIRMED (${sig.slice(0, 8)}…)`);
+      await this.refreshAll();
+    } catch (err) {
+      this.pendingAction = null;
+      this.lastError = parseAnchorError(err);
+      this.emit(this.lastError);
+    }
+  }
+
+  public async enableSessionKey(): Promise<void> {
+    await this.runTx('Enable 1-Tap Play', 'BASE', async (wallet) => {
+      const validUntil = Math.floor(Date.now() / 1000) + 3600;
+      const ix = buildCreateSessionV2Ix(
+        wallet.publicKey!,
+        this.erKeypair.publicKey,
+        validUntil
+      );
+      const sig = await this.rpc.sendWithWallet(
+        this.rpc.baseConnection,
+        wallet,
+        [ix],
+        false,
+        [this.erKeypair]
+      );
+      this.sessionValidUntil = validUntil;
+      return sig;
+    });
+  }
+
   public async openWindow(): Promise<void> {
-    await this.runTx('Open Window', 'ER', async (wallet) => {
+    await this.runKeypairErTx('Open Window', async () => {
       const erConn = this.getErConnectionOrThrow();
       const ix = buildOpenWindowIx(this.getGamePubkeyOrThrow());
-      return this.rpc.sendWithWallet(erConn, wallet, [ix], true);
+      return this.rpc.sendWithKeypair(erConn, this.erKeypair, [ix], true);
     });
   }
 
   public async predict(direction: MarketDirection): Promise<void> {
     const dirNum: 1 | 2 = direction === 'HIGHER' ? 1 : 2;
     const label = direction === 'HIGHER' ? 'Predict UP' : 'Predict DOWN';
+    this.optimisticPred = dirNum;
+    this.optimisticPredWindow = this.game?.windowIndex ?? 0;
+    this.emit();
+    const nowSecs = Math.floor(Date.now() / 1000);
+    const hasSession =
+      Boolean(this.walletPubkey) &&
+      this.sessionValidUntil !== null &&
+      this.sessionValidUntil > nowSecs + 5;
+
+    if (hasSession && this.walletPubkey) {
+      const playerPk = new PublicKey(this.walletPubkey);
+      const sessionToken = deriveSessionTokenPda(playerPk, this.erKeypair.publicKey);
+      await this.runKeypairErTx(label, async () => {
+        const erConn = this.getErConnectionOrThrow();
+        const ix = buildPredictIx(
+          this.erKeypair.publicKey,
+          playerPk,
+          this.getGamePubkeyOrThrow(),
+          dirNum,
+          sessionToken
+        );
+        return this.rpc.sendWithKeypair(erConn, this.erKeypair, [ix], true);
+      });
+      return;
+    }
+
     await this.runTx(label, 'ER', async (wallet) => {
       const erConn = this.getErConnectionOrThrow();
-      const ix = buildPredictIx(wallet.publicKey!, this.getGamePubkeyOrThrow(), dirNum);
+      const ix = buildPredictIx(
+        wallet.publicKey!,
+        wallet.publicKey!,
+        this.getGamePubkeyOrThrow(),
+        dirNum
+      );
       return this.rpc.sendWithWallet(erConn, wallet, [ix], true);
     });
   }
 
   public async lockWindow(): Promise<void> {
-    await this.runTx('Lock Window', 'ER', async (wallet) => {
+    await this.runKeypairErTx('Lock Window', async () => {
       const erConn = this.getErConnectionOrThrow();
       const ix = buildLockWindowIx(this.getGamePubkeyOrThrow());
-      return this.rpc.sendWithWallet(erConn, wallet, [ix], true);
+      return this.rpc.sendWithKeypair(erConn, this.erKeypair, [ix], true);
     });
   }
 
   public async settleWindow(): Promise<void> {
-    await this.runTx('Settle Window', 'ER', async (wallet) => {
+    await this.runKeypairErTx('Settle Window', async () => {
       const erConn = this.getErConnectionOrThrow();
       const ix = buildSettleWindowIx(this.getGamePubkeyOrThrow());
-      return this.rpc.sendWithWallet(erConn, wallet, [ix], true);
+      return this.rpc.sendWithKeypair(erConn, this.erKeypair, [ix], true);
     });
   }
 
   public async finishTimeout(): Promise<void> {
-    await this.runTx('Finish Timeout', 'ER', async (wallet) => {
+    await this.runKeypairErTx('Finish Timeout', async () => {
       const erConn = this.getErConnectionOrThrow();
       const ix = buildFinishTimeoutIx(this.getGamePubkeyOrThrow());
-      return this.rpc.sendWithWallet(erConn, wallet, [ix], true);
+      return this.rpc.sendWithKeypair(erConn, this.erKeypair, [ix], true);
     });
   }
 
   public async finalizeGame(): Promise<void> {
-    await this.runTx('Finalize Game', 'ER', async (wallet) => {
+    await this.runKeypairErTx('Finalize Game', async () => {
       const erConn = this.getErConnectionOrThrow();
-      const ix = buildFinalizeGameIx(wallet.publicKey!, this.getGamePubkeyOrThrow());
-      return this.rpc.sendWithWallet(erConn, wallet, [ix], true);
+      const ix = buildFinalizeGameIx(this.erKeypair.publicKey, this.getGamePubkeyOrThrow());
+      return this.rpc.sendWithKeypair(erConn, this.erKeypair, [ix], true);
     });
   }
 
@@ -499,11 +648,11 @@ export class OnChainMatchController {
   }
 
   /**
-   * Optional keeper loop: automatically advances ready permissionless ER steps
-   * when Auto-Keeper is enabled and a wallet is connected.
+   * Ephemeral-keypair keeper loop: advances ready permissionless ER steps
+   * automatically with zero wallet popups.
    */
   private async maybeRunKeeper(): Promise<void> {
-    if (!this.autoKeeper || this.keeperBusy || this.pendingAction || !this.walletPubkey) return;
+    if (!this.autoKeeper || this.keeperBusy || this.pendingAction) return;
     const game = this.game;
     if (!game || !this.delegation.isDelegated) return;
 

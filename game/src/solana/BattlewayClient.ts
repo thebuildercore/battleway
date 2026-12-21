@@ -1,6 +1,7 @@
 import { Buffer } from 'buffer';
 import {
   Connection,
+  Keypair,
   PublicKey,
   SystemProgram,
   Transaction,
@@ -33,12 +34,14 @@ export const ORACLE_PROGRAM_ID = new PublicKey(BATTLEWAY_CONFIG.oracleProgramId)
 export const DELEGATION_PROGRAM_ID = new PublicKey(BATTLEWAY_CONFIG.delegationProgramId);
 export const MAGIC_PROGRAM_ID = new PublicKey(BATTLEWAY_CONFIG.magicProgramId);
 export const MAGIC_CONTEXT_ID = new PublicKey(BATTLEWAY_CONFIG.magicContextId);
+export const SESSION_KEYS_PROGRAM_ID = new PublicKey(BATTLEWAY_CONFIG.sessionKeysProgramId);
 export const TOKEN_PROGRAM_ID = new PublicKey(BATTLEWAY_CONFIG.tokenProgramId);
 export const ASSOCIATED_TOKEN_PROGRAM_ID = new PublicKey(BATTLEWAY_CONFIG.associatedTokenProgramId);
 export const DEFAULT_PUBKEY_STR = PublicKey.default.toBase58();
 
 // Exact Anchor 8-byte discriminators from idl/battleway.json
 const IX_DISC = {
+  createSessionV2: Uint8Array.from([223, 233, 108, 7, 65, 194, 235, 38]),
   createLobby: Uint8Array.from([116, 55, 74, 48, 40, 51, 135, 155]),
   joinLobby: Uint8Array.from([127, 102, 119, 190, 215, 223, 212, 159]),
   startGame: Uint8Array.from([249, 47, 252, 172, 184, 162, 245, 14]),
@@ -172,6 +175,50 @@ export function deriveDelegationPdas(game: PublicKey): {
     DELEGATION_PROGRAM_ID
   );
   return { bufferGame, delegationRecordGame, delegationMetadataGame };
+}
+
+export function deriveSessionTokenPda(
+  authority: PublicKey,
+  sessionSigner: PublicKey,
+  targetProgram = PROGRAM_ID
+): PublicKey {
+  return PublicKey.findProgramAddressSync(
+    [
+      Buffer.from('session_token_v2'),
+      targetProgram.toBuffer(),
+      sessionSigner.toBuffer(),
+      authority.toBuffer(),
+    ],
+    SESSION_KEYS_PROGRAM_ID
+  )[0];
+}
+
+export function buildCreateSessionV2Ix(
+  authority: PublicKey,
+  sessionSigner: PublicKey,
+  validUntilSecs: number
+): TransactionInstruction {
+  const sessionToken = deriveSessionTokenPda(authority, sessionSigner, PROGRAM_ID);
+  // create_session_v2(top_up: Option<bool>, valid_until: Option<i64>, lamports: Option<u64>)
+  const data = Buffer.alloc(8 + 1 + 1 + 8 + 1);
+  data.set(IX_DISC.createSessionV2, 0);
+  data.writeUInt8(0, 8); // top_up = None
+  data.writeUInt8(1, 9); // valid_until = Some(...)
+  data.writeBigInt64LE(BigInt(validUntilSecs), 10);
+  data.writeUInt8(0, 18); // lamports = None
+
+  return new TransactionInstruction({
+    programId: SESSION_KEYS_PROGRAM_ID,
+    keys: [
+      { pubkey: sessionToken, isSigner: false, isWritable: true },
+      { pubkey: sessionSigner, isSigner: true, isWritable: true },
+      { pubkey: authority, isSigner: true, isWritable: true },
+      { pubkey: authority, isSigner: true, isWritable: false },
+      { pubkey: PROGRAM_ID, isSigner: false, isWritable: false },
+      { pubkey: SystemProgram.programId, isSigner: false, isWritable: false },
+    ],
+    data,
+  });
 }
 
 /**
@@ -398,12 +445,15 @@ export function buildOpenWindowIx(game: PublicKey): TransactionInstruction {
 }
 
 /**
- * Wallet path for `predict`: passes `programId` as the optional `session_token` placeholder.
+ * `predict`: pass `sessionToken` PDA when `payer` is an ephemeral session signer,
+ * or omit it to use the player's wallet directly (`session_token = PROGRAM_ID` placeholder).
  */
 export function buildPredictIx(
+  payer: PublicKey,
   playerWallet: PublicKey,
   game: PublicKey,
-  direction: 1 | 2
+  direction: 1 | 2,
+  sessionToken?: PublicKey | null
 ): TransactionInstruction {
   const data = Buffer.alloc(9);
   data.set(IX_DISC.predict, 0);
@@ -411,11 +461,10 @@ export function buildPredictIx(
   return new TransactionInstruction({
     programId: PROGRAM_ID,
     keys: [
-      { pubkey: playerWallet, isSigner: true, isWritable: true },
+      { pubkey: payer, isSigner: true, isWritable: true },
       { pubkey: game, isSigner: false, isWritable: true },
       { pubkey: playerWallet, isSigner: false, isWritable: false },
-      // Optional session_token placeholder required by Anchor optional-account parsing
-      { pubkey: PROGRAM_ID, isSigner: false, isWritable: false },
+      { pubkey: sessionToken ?? PROGRAM_ID, isSigner: false, isWritable: false },
     ],
     data,
   });
@@ -680,11 +729,45 @@ export class BattlewayRpcClient {
     return decodeSolUsdFeed(info.data);
   }
 
+  public async fetchSessionTokenValidUntil(
+    authority: PublicKey,
+    sessionSigner: PublicKey
+  ): Promise<number | null> {
+    const pda = deriveSessionTokenPda(authority, sessionSigner, PROGRAM_ID);
+    const info = await this.baseConnection.getAccountInfo(pda, 'confirmed').catch(() => null);
+    if (!info || info.data.length < 112) return null;
+    // SessionTokenV2 layout: 8 disc + authority(32) + target_program(32) + session_signer(32) + valid_until(i64 at 104)
+    return Number(Buffer.from(info.data).readBigInt64LE(104));
+  }
+
+  public async sendWithKeypair(
+    conn: Connection,
+    signer: Keypair,
+    instructions: TransactionInstruction[],
+    skipPreflight = true
+  ): Promise<string> {
+    const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash('confirmed');
+    const tx = new Transaction({
+      feePayer: signer.publicKey,
+      recentBlockhash: blockhash,
+    });
+    tx.add(...instructions);
+    tx.sign(signer);
+
+    const sig = await conn.sendRawTransaction(tx.serialize(), {
+      skipPreflight,
+      preflightCommitment: 'confirmed',
+    });
+    await conn.confirmTransaction({ signature: sig, blockhash, lastValidBlockHeight }, 'confirmed');
+    return sig;
+  }
+
   public async sendWithWallet(
     conn: Connection,
     wallet: BrowserSolanaWallet,
     instructions: TransactionInstruction[],
-    skipPreflight = false
+    skipPreflight = false,
+    extraSigners: Keypair[] = []
   ): Promise<string> {
     if (!wallet.publicKey) {
       throw new Error('Wallet is not connected.');
@@ -696,6 +779,9 @@ export class BattlewayRpcClient {
     });
     tx.add(...instructions);
 
+    if (extraSigners.length > 0) {
+      tx.partialSign(...extraSigners);
+    }
     const signed = await wallet.signTransaction(tx);
     const sig = await conn.sendRawTransaction(signed.serialize(), {
       skipPreflight,

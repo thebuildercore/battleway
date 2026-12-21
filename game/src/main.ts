@@ -45,16 +45,22 @@ const engine = new GameEngine(container, {
   onLaneMove: (targetLane) => {
     if (mode === 'LOCAL') {
       simulator.handleLocalLaneMove(targetLane);
+    } else {
+      onChain.handleLocalLaneMove(targetLane);
     }
   },
   onPlayerAction: (action) => {
     if (mode === 'LOCAL') {
       simulator.handleLocalAction(action);
+    } else {
+      onChain.handleLocalAction(action);
     }
   },
   onPlayerAttack: (attackType) => {
     if (mode === 'LOCAL') {
       simulator.handleLocalAttack(attackType);
+    } else {
+      onChain.handleLocalAttack(attackType);
     }
   },
   onMarketCall: (direction) => {

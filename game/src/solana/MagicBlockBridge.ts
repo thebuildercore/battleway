@@ -38,6 +38,12 @@ function computeGateOutcome(
   return 'PENDING';
 }
 
+export interface LocalVisualOverrides {
+  lane?: number | null;
+  actionPose?: 'NONE' | 'JUMP' | 'SLIDE';
+  optimisticPred?: 0 | 1 | 2;
+}
+
 /**
  * Converts a live on-chain `Game` account (plus optional `Lobby` and `OraclePriceData`)
  * into a `RoomSnapshot` consumed directly by `GameEngine.syncRoomState()`.
@@ -47,7 +53,8 @@ export function mapOnChainGameToSnapshot(
   lobby: BattlewayLobbyAccount | null,
   oraclePrice: OraclePriceData | null,
   localPlayerPubkey: string | null,
-  nowSecs = Math.floor(Date.now() / 1000)
+  nowSecs = Math.floor(Date.now() / 1000),
+  localOverrides: LocalVisualOverrides = {}
 ): RoomSnapshot {
   const levelCfg = LEVELS[0]; // Level 1 = SOL/USD matching deployed MagicBlock oracle feed
 
@@ -142,19 +149,36 @@ export function mapOnChainGameToSnapshot(
     const pk = game.players[idx];
     const lives = game.lives[idx] ?? 0;
     const alive = lives > 0;
-    const pred = mapPrediction(game.predictions[idx]);
     const isLocal = pk === localPlayerPubkey;
+    const rawPred =
+      isLocal && game.predictions[idx] === 0 && localOverrides.optimisticPred
+        ? localOverrides.optimisticPred
+        : game.predictions[idx];
+    const pred = mapPrediction(rawPred);
     const isWinner =
       (game.status === 'Finished' || game.status === 'Settled') &&
       (game.winnersMask & (1 << idx)) !== 0;
+
+    const lane =
+      isLocal && localOverrides.lane !== undefined && localOverrides.lane !== null
+        ? localOverrides.lane
+        : idx;
+    const actionPose: 'NONE' | 'JUMP' | 'SLIDE' =
+      pred === 'HIGHER'
+        ? 'JUMP'
+        : pred === 'LOWER'
+          ? 'SLIDE'
+          : isLocal && localOverrides.actionPose
+            ? localOverrides.actionPose
+            : 'NONE';
 
     return {
       id: pk,
       name: isLocal ? `YOU (${shortKey(pk, 3)})` : shortKey(pk, 3),
       isLocal,
       isBot: false,
-      lane: idx,
-      targetLane: idx,
+      lane,
+      targetLane: lane,
       hp: lives,
       maxHp: MAX_HP,
       alive,
@@ -166,7 +190,7 @@ export function mapOnChainGameToSnapshot(
       marketCall: pred,
       gateOutcome: computeGateOutcome(game, idx, alive),
       color: PLAYER_COLORS[idx % PLAYER_COLORS.length],
-      actionPose: pred === 'HIGHER' ? 'JUMP' : pred === 'LOWER' ? 'SLIDE' : 'NONE',
+      actionPose,
       actionExpiresAt: pred ? elapsedTime + 10 : 0,
     };
   });

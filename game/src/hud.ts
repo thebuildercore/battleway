@@ -477,6 +477,27 @@ export class HudOverlay {
       ? `ORACLE SOL/USD • SLOT ${state.oraclePrice.postedSlot.toString()}`
       : 'MAGICBLOCK SOL/USD FEED';
 
+    const openUsdStr =
+      game && game.openPrice > 0n ? (Number(game.openPrice) / 1e8).toFixed(2) : null;
+    const centerPriceHtml =
+      game && game.status === 'Live'
+        ? `
+          <div class="center-price-card">
+            <div class="center-price-label">SOL / USD LIVE ORACLE</div>
+            <div class="center-price-main">
+              <span class="center-price-value ${isBull ? 'bull' : 'bear'}">$${snapshot.currentPrice.toFixed(2)}</span>
+              ${
+                openUsdStr
+                  ? `<span class="ticker-delta ${isBull ? 'bull-bg' : 'bear-bg'}" style="font-size:14px; padding:4px 8px;">
+                       ${isBull ? '▲' : '▼'} ${deltaPct >= 0 ? '+' : ''}${deltaPct.toFixed(2)}% vs $${openUsdStr}
+                     </span>`
+                  : ''
+              }
+            </div>
+          </div>
+        `
+        : '';
+
     this.root.innerHTML = `
       <div class="top-bar">
         <div class="brand-ticker">
@@ -513,13 +534,14 @@ export class HudOverlay {
       </div>
 
       <div class="center-stage">
+        ${centerPriceHtml}
         <div class="feed-banner">${this.lastFeed}</div>
         ${state.lastError ? `<div class="feed-banner error-banner">${state.lastError}</div>` : ''}
         ${liveControlsHtml}
       </div>
 
       <div class="bottom-bar">
-        <div class="player-card hud-interactive" style="min-width:290px;">
+        <div class="player-card hud-interactive" style="min-width:300px;">
           <div class="hp-label">
             <span>${wallet.connected && wallet.publicKey ? shortKey(wallet.publicKey, 4) : 'NO WALLET'}</span>
             <span>${wallet.solBalance.toFixed(3)} SOL • ${formatTokenAmount(wallet.usdcBalance)} USDC</span>
@@ -528,9 +550,16 @@ export class HudOverlay {
             ${erBadge}
             ${txLinkHtml}
           </div>
+          <div class="combat-bar" style="margin-bottom:6px;">
+            <button id="btn-oc-jump" class="combat-btn shot">▲ JUMP / UP [W/↑]</button>
+            <button id="btn-oc-slide" class="combat-btn">▼ SLIDE / DOWN [S/↓]</button>
+          </div>
           <div class="combat-bar">
             <button id="btn-back-lobbies" class="secondary-btn" style="flex:1; padding:6px 10px; font-size:11px;">
               LOBBIES
+            </button>
+            <button id="btn-enable-session" class="combat-btn ${state.sessionActive ? 'shot' : ''}" style="flex:1;" ${!wallet.connected || state.sessionActive || Boolean(state.pendingAction) ? 'disabled' : ''}>
+              ${state.sessionActive ? '⚡ 1-TAP: ON' : '⚡ ENABLE 1-TAP'}
             </button>
             <button id="btn-toggle-keeper" class="combat-btn shot ${state.autoKeeper ? '' : 'cooldown'}" style="flex:1;">
               KEEPER: ${state.autoKeeper ? 'ON' : 'OFF'}
@@ -542,10 +571,10 @@ export class HudOverlay {
         </div>
 
         <div class="controls-guide">
+          <span><span class="keycap">A</span>/<span class="keycap">D</span> or <span class="keycap">←</span>/<span class="keycap">→</span> Lane</span>
+          <span><span class="keycap">W</span>/<span class="keycap">↑</span> Jump / UP</span>
+          <span><span class="keycap">S</span>/<span class="keycap">↓</span> Slide / DOWN</span>
           <span>Program <a class="tx-link" href="${explorerAccountUrl(BATTLEWAY_CONFIG.programId)}" target="_blank" rel="noreferrer">${shortKey(BATTLEWAY_CONFIG.programId, 4)}</a></span>
-          <span>Config <a class="tx-link" href="${explorerAccountUrl(BATTLEWAY_CONFIG.configPda)}" target="_blank" rel="noreferrer">${shortKey(BATTLEWAY_CONFIG.configPda, 4)}</a></span>
-          <span>Stake: ${formatTokenAmount(state.config?.stakeAmount ?? BATTLEWAY_CONFIG.stakeAmount)} USDC</span>
-          <span>Fee: ${(state.config?.feeBps ?? BATTLEWAY_CONFIG.feeBps) / 100}%</span>
         </div>
       </div>
 
@@ -575,10 +604,10 @@ export class HudOverlay {
           <div class="gate-prompt-title">WINDOW #${game.windowIndex} — PREDICT SOL/USD (${roundRemaining}s LEFT IN ROUND)</div>
           <div class="gate-prompt-options">
             <button id="btn-oc-up" class="gate-btn long ${localPred === DIRECTION_UP ? 'selected' : ''}" ${!canPredict || busy ? 'disabled' : ''}>
-              ▲ UP [W/↑] ${localPred === DIRECTION_UP ? '✓' : ''}
+              ▲ JUMP = UP [W/↑] ${localPred === DIRECTION_UP ? '✓' : ''}
             </button>
             <button id="btn-oc-down" class="gate-btn short ${localPred === DIRECTION_DOWN ? 'selected' : ''}" ${!canPredict || busy ? 'disabled' : ''}>
-              ▼ DOWN [S/↓] ${localPred === DIRECTION_DOWN ? '✓' : ''}
+              ▼ SLIDE = DOWN [S/↓] ${localPred === DIRECTION_DOWN ? '✓' : ''}
             </button>
             <button id="btn-oc-lock" class="secondary-btn" ${!canLock || busy ? 'disabled' : ''}>
               LOCK WINDOW
@@ -749,9 +778,23 @@ export class HudOverlay {
         actionHtml = `<div class="feed-banner">LOBBY ${lobby.status.toUpperCase()}</div>`;
       }
     } else if (game.status === 'Created' && !state.delegation.isDelegated) {
-      actionHtml = `<button id="btn-delegate-game" class="play-again-btn" ${busy || !alreadyJoined ? 'disabled' : ''}>${busy ? state.pendingAction : 'DELEGATE GAME TO MAGICBLOCK ER'}</button>`;
+      actionHtml = `
+        ${
+          !state.sessionActive
+            ? `<button id="btn-modal-session" class="secondary-btn" style="width:100%; margin-bottom:8px;" ${busy ? 'disabled' : ''}>⚡ ENABLE 1-TAP PLAY (NO WALLET POPUPS IN GAME)</button>`
+            : `<div class="feed-banner" style="margin-bottom:8px; color:var(--emerald)">⚡ 1-TAP SESSION KEY ACTIVE (ZERO POPUPS)</div>`
+        }
+        <button id="btn-delegate-game" class="play-again-btn" ${busy || !alreadyJoined ? 'disabled' : ''}>${busy ? state.pendingAction : 'DELEGATE GAME TO MAGICBLOCK ER'}</button>
+      `;
     } else if (game.status === 'Created' && state.delegation.isDelegated) {
-      actionHtml = `<button id="btn-oc-open" class="play-again-btn" ${busy ? 'disabled' : ''}>${busy ? state.pendingAction : 'OPEN WINDOW #1 (ON ER)'}</button>`;
+      actionHtml = `
+        ${
+          !state.sessionActive
+            ? `<button id="btn-modal-session" class="secondary-btn" style="width:100%; margin-bottom:8px;" ${busy ? 'disabled' : ''}>⚡ ENABLE 1-TAP PLAY (NO WALLET POPUPS IN GAME)</button>`
+            : `<div class="feed-banner" style="margin-bottom:8px; color:var(--emerald)">⚡ 1-TAP SESSION KEY ACTIVE (ZERO POPUPS)</div>`
+        }
+        <button id="btn-oc-open" class="play-again-btn" ${busy ? 'disabled' : ''}>${busy ? state.pendingAction : 'OPEN WINDOW #1 (ON ER)'}</button>
+      `;
     } else if (game.status === 'Finished' && state.delegation.isDelegated) {
       actionHtml = `<button id="btn-oc-finalize" class="play-again-btn" ${busy ? 'disabled' : ''}>${busy ? state.pendingAction : 'FINALIZE (COMMIT & UNDELEGATE)'}</button>`;
     } else if (game.status === 'Finished' && !state.delegation.isDelegated) {
@@ -834,6 +877,12 @@ export class HudOverlay {
     this.root.querySelector('#btn-toggle-keeper')?.addEventListener('click', () => {
       this.onChain.setAutoKeeper(!state.autoKeeper);
     });
+    this.root.querySelector('#btn-enable-session')?.addEventListener('click', () => {
+      void this.onChain.enableSessionKey();
+    });
+    this.root.querySelector('#btn-modal-session')?.addEventListener('click', () => {
+      void this.onChain.enableSessionKey();
+    });
 
     this.root.querySelectorAll<HTMLButtonElement>('[data-select-lobby]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -867,6 +916,14 @@ export class HudOverlay {
     });
     this.root.querySelector('#btn-delegate-game')?.addEventListener('click', () => {
       void this.onChain.delegateGame();
+    });
+    this.root.querySelector('#btn-oc-jump')?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.engine.requestMarketCall('HIGHER');
+    });
+    this.root.querySelector('#btn-oc-slide')?.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.engine.requestMarketCall('LOWER');
     });
     this.root.querySelector('#btn-oc-open')?.addEventListener('click', () => {
       void this.onChain.openWindow();

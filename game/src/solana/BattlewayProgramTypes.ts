@@ -100,6 +100,9 @@ export interface OnChainViewState {
   oraclePrice: OraclePriceData | null;
   pendingAction: string | null;
   autoKeeper: boolean;
+  sessionActive: boolean;
+  sessionValidUntil: number | null;
+  sessionSignerPubkey: string | null;
   selectedIntervalSecs: 5 | 10;
   lastError: string | null;
   lastTx: OnChainTxRecord | null;

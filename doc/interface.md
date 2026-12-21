@@ -2,9 +2,10 @@
 
 Status: program source supports 2–5 player lobbies and is verified by local tests (51 Rust unit
 tests, 49/49 Anchor local-validator integration tests, and 1 MagicSVM delegation/commit round-trip
-test). Program `59EzMKfyRwBQbnnXr7wRPNovJ54WSAx1hxZyBu7iLx4m` is deployed on devnet (previous
-5-player binary; upgrade with the 2–5 build pending) and its config PDA is initialized (see §1).
-Live devnet end-to-end routing/propagation/payout verification is still pending.
+test). Program `9wesReTBZH3HYvPKsowdCshZacyVpcmXufg6jhm4Wgg7` is deployed on devnet with the 2–5
+player binary and its config PDA is initialized (see §1). The earlier `59Ez…` program is superseded.
+Live devnet end-to-end routing/propagation/payout verification passed on 2026-12-22 with a 2-player
+game (creation/joins/start → ER delegation → 4 oracle-settled windows → commit/undelegate → payout).
 
 Source of truth for clients: `idl/battleway.json`, a checked-in copy of `target/idl/battleway.json`.
 After any program change, run `anchor build` and refresh it with
@@ -14,11 +15,11 @@ After any program change, run `anchor build` and refresh it with
 
 | Item | Value |
 |---|---|
-| Program ID | `59EzMKfyRwBQbnnXr7wRPNovJ54WSAx1hxZyBu7iLx4m` |
+| Program ID | `9wesReTBZH3HYvPKsowdCshZacyVpcmXufg6jhm4Wgg7` |
 | Target cluster | Solana / MagicBlock devnet (deployed; local validator for tests) |
-| Config PDA | `5gBKUEbnNGhB3EZQ9Q3PLtKvuuG9F3tynFjXziN5UyJH` |
-| Config admin | `CnEdG5B2bNiaWLWB7vop3oyR37DThiic8QepJca1ZNJr` (also program upgrade authority) |
-| Config init tx | `2SEAbmw5bZ9W1Tj7epMWRmExEHg5KmN4ckEQR7ehfxhYVn9bVpchQ1Aa1HXeUgLVWBVXeRgEBa8pNdwzHJePs2s6` |
+| Config PDA | `BrAweWz339pHWc1VDjeWYJ5NaE9vVPNVfkhXzjPzvzvS` |
+| Config admin | `dEEv13eRjRQodutata5L5ammEh54mPTo3e8B4wNvjWy` (also program upgrade authority) |
+| Config init tx | `dWN5waWx8QJzvGSKkLd8WX9oHD5bpTDBKZth38zr3iBQfLUjr4DU8WuSPBZY6aUC7ca1t5SAPw4wAdkfE2dtqKX` |
 | Fee recipient | `HZWTVtZhufG7hZPg6B17BmSSvGivppiNmHkEsmLeH9Lh` |
 | Base RPC (devnet) | `https://rpc.magicblock.app/devnet` (or `https://api.devnet.solana.com`) |
 | Router (devnet) | `https://devnet-router.magicblock.app/` |
@@ -332,17 +333,16 @@ Anchor error codes begin at `6000`. Framework checks may also surface Anchor err
 - Build: `anchor build`.
 - Local Anchor integration suite: `rm -rf .anchor && anchor test --skip-build --validator legacy`
   (49 tests; includes T9 2–5 player starts, late-join blocking, and a 2-player payout; Anchor loads
-  the built program at its declared 59Ez ID plus the local mock oracle and session-keys fixtures —
+  the built program at its declared program ID plus the local mock oracle and session-keys fixtures —
   never deploy those fixtures). Do not pass `--skip-deploy` (Anchor 1.2.1 then skips the
   `[[test.genesis]]` fixtures).
 - Local SDK unit tests: `cargo test -p battleway` (51 tests).
 - Local MagicSVM delegation/finalize round-trip: `cargo +stable test --manifest-path
   tests/magicsvm/Cargo.toml` (requires `anchor build` first; standalone crate, uses a newer `+stable`
   toolchain than the root 1.89 pin; runs real delegate + settle + commit/undelegate paths locally).
-- Devnet deployment: program `59Ez…` deployed and config initialized with devnet USDC, 1 USDC stake,
-  100 bps fee (see §1). The 2–5 player source build still needs an upgrade of the devnet program
-  (existing config and Lobby #0 layout stay compatible). Remaining T9 verification: upgrade the
-  binary with upgrade-authority approval, fund fee/player ATAs, run the full base → delegate → ER
-  windows → finalize → payout flow, and verify router/ER state propagation. The mock oracle, mock
-  magic stub, and session-keys fixture in `tests/fixtures/` are local-only test harnesses and must not
-  be deployed.
+- Devnet deployment: program `9wesReTBZH3HYvPKsowdCshZacyVpcmXufg6jhm4Wgg7` deployed with the 2–5
+  player binary and config initialized with devnet USDC, 1 USDC stake, 100 bps fee (see §1); upgrade
+  authority `dEEv…`. Live T9 verification passed on devnet (Lobby #2: 2 players, 4 ER windows with
+  predictions on the live Pricing Oracle, `finalize_game` commit/undelegate, vault closed, winner
+  paid 1.99 USDC + 0.01 USDC fee, Lobby/Game Settled). The mock oracle, mock magic stub, and
+  session-keys fixture in `tests/fixtures/` are local-only test harnesses and must not be deployed.

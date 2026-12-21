@@ -1,6 +1,6 @@
 /**
  * TypeScript types matching the deployed Battleway Anchor program
- * (`59EzMKfyRwBQbnnXr7wRPNovJ54WSAx1hxZyBu7iLx4m`).
+ * (`9wesReTBZH3HYvPKsowdCshZacyVpcmXufg6jhm4Wgg7`).
  */
 
 export type LobbyStatusName = 'Waiting' | 'Active' | 'Settled' | 'Cancelled';

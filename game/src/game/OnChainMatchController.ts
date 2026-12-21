@@ -70,7 +70,7 @@ export class OnChainMatchController {
   private lastError: string | null = null;
   private lastTx: OnChainViewState['lastTx'] = null;
   private statusText = 'CONNECT WALLET OR BROWSE DEVNET LOBBIES';
-  private lastFeed = 'DEVNET LIVE — PROGRAM 59Ez…Lx4m';
+  private lastFeed = 'DEVNET LIVE — PROGRAM 9wes…Wgg7';
 
   private active = false;
   private pollTimer: number | null = null;

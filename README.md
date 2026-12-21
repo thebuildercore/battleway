@@ -40,7 +40,7 @@ MagicBlock Ephemeral Rollup:
 
 ## Layout
 
-- `programs/battleway/` — Anchor program (`59EzMKfyRwBQbnnXr7wRPNovJ54WSAx1hxZyBu7iLx4m`).
+- `programs/battleway/` — Anchor program (`9wesReTBZH3HYvPKsowdCshZacyVpcmXufg6jhm4Wgg7`).
 - `tests/battleway.ts` — local-validator integration suite (T1–T9).
 - `tests/fixtures/` — local-only mock oracle, Magic program stub, session-keys build, and price
   fixtures. Never deploy these.
@@ -65,19 +65,26 @@ cargo +stable test --manifest-path tests/magicsvm/Cargo.toml
 
 Current local results: 51 Rust unit tests, 49/49 Anchor integration tests, and 1 MagicSVM round-trip
 test. The Anchor suite requires `--validator legacy` (`solana-test-validator`); clear `.anchor` before
-reruns to avoid stale-ledger stalls. Anchor loads `target/deploy/battleway.so` at the declared 59Ez
-program ID, so the devnet deploy keypair is not needed locally. Do not pass `--skip-deploy`: Anchor
+reruns to avoid stale-ledger stalls. Anchor loads `target/deploy/battleway.so` at the declared
+program ID, so a devnet deploy keypair is not needed locally. Do not pass `--skip-deploy`: Anchor
 1.2.1 then skips the `[[test.genesis]]` entries and local fixture programs fail to load.
 
 ## Deployment status
 
-The program is deployed on devnet at `59EzMKfyRwBQbnnXr7wRPNovJ54WSAx1hxZyBu7iLx4m` (slot
-`535134934`, upgrade authority `CnEdG5B2bNiaWLWB7vop3oyR37DThiic8QepJca1ZNJr`). The config PDA
-`5gBKUEbnNGhB3EZQ9Q3PLtKvuuG9F3tynFjXziN5UyJH` is initialized for devnet USDC, 1 USDC stake, 1% fee
+The program is deployed on devnet at `9wesReTBZH3HYvPKsowdCshZacyVpcmXufg6jhm4Wgg7` (slot
+`535635919`, programdata `2bDmpgwwgR7eAzKTvtr4tCc1Vfs8CCrciVS22kNPfdtr`, upgrade authority
+`dEEv13eRjRQodutata5L5ammEh54mPTo3e8B4wNvjWy`). This new program ID carries the 2–5 player binary;
+the earlier `59Ez…` deployment is superseded. The config PDA
+`BrAweWz339pHWc1VDjeWYJ5NaE9vVPNVfkhXzjPzvzvS` is initialized for devnet USDC, 1 USDC stake, 1% fee
 (100 bps), fee recipient `HZWTVtZhufG7hZPg6B17BmSSvGivppiNmHkEsmLeH9Lh` (init tx
-`2SEAbmw5bZ9W1Tj7epMWRmExEHg5KmN4ckEQR7ehfxhYVn9bVpchQ1Aa1HXeUgLVWBVXeRgEBa8pNdwzHJePs2s6`).
-Live devnet end-to-end verification (real delegation, ER routing/state propagation, commit/undelegate,
-payout) is still pending. The 2–5 player source build requires upgrading the devnet program binary
-(same program ID, PDAs, and account layout; upgrade-authority approval pending). The mock oracle,
-mock Magic program, and session-keys fixtures in `tests/fixtures/` are local test-only and must never
-be deployed.
+`dWN5waWx8QJzvGSKkLd8WX9oHD5bpTDBKZth38zr3iBQfLUjr4DU8WuSPBZY6aUC7ca1t5SAPw4wAdkfE2dtqKX`).
+
+Live devnet end-to-end verification passed on 2026-12-22 (Lobby #2
+`7y98pbVcW9usmRDm1ir9Q9v1CdgjxASvzTvdfojNgEsq`): two players joined (2 USDC vault), started a 5 s
+game, delegated the `Game` PDA to MagicBlock ER (`devnet-as.magicblock.app` via the router), played
+four windows with both players predicting against the live SOL/USD Pricing Oracle on the ER, then
+`finalize_game` committed/undelegated back to base (`58n2vQX6…opFWwX`) and `settle_payout` paid the
+single winner `1.99` USDC and the fee recipient `0.01` USDC, closed the vault, and marked Lobby/Game
+`Settled` (`43EXPz3anK…VrfNCU`). All three devnet lobbies (#0–#2) are settled; config
+`lobby_count = 3`. The mock oracle, mock Magic program, and session-keys fixtures in `tests/fixtures/`
+are local test-only and must never be deployed.

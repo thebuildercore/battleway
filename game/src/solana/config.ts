@@ -1,10 +1,10 @@
 export const BATTLEWAY_CONFIG = {
   /** Deployed Battleway Anchor program ID on Solana devnet. */
-  programId: '59EzMKfyRwBQbnnXr7wRPNovJ54WSAx1hxZyBu7iLx4m',
+  programId: '9wesReTBZH3HYvPKsowdCshZacyVpcmXufg6jhm4Wgg7',
   /** Initialized global Config PDA (`seeds = ["config"]`). */
-  configPda: '5gBKUEbnNGhB3EZQ9Q3PLtKvuuG9F3tynFjXziN5UyJH',
+  configPda: 'BrAweWz339pHWc1VDjeWYJ5NaE9vVPNVfkhXzjPzvzvS',
   /** Config admin wallet (devnet). */
-  admin: 'CnEdG5B2bNiaWLWB7vop3oyR37DThiic8QepJca1ZNJr',
+  admin: 'dEEv13eRjRQodutata5L5ammEh54mPTo3e8B4wNvjWy',
   /** Devnet USDC stake token mint (6 decimals). */
   mint: '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU',
   /** Protocol fee recipient wallet (devnet). */
@@ -15,7 +15,7 @@ export const BATTLEWAY_CONFIG = {
   stakeAmount: 1_000_000n,
   /** Signature of the initialize_config transaction on devnet. */
   initConfigTx:
-    '2SEAbmw5bZ9W1Tj7epMWRmExEHg5KmN4ckEQR7ehfxhYVn9bVpchQ1Aa1HXeUgLVWBVXeRgEBa8pNdwzHJePs2s6',
+    'dWN5waWx8QJzvGSKkLd8WX9oHD5bpTDBKZth38zr3iBQfLUjr4DU8WuSPBZY6aUC7ca1t5SAPw4wAdkfE2dtqKX',
 
   /** Cluster & MagicBlock Ephemeral Rollup endpoints (devnet). */
   cluster: 'devnet' as const,

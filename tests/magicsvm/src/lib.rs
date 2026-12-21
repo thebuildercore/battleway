@@ -21,7 +21,7 @@ mod tests {
     use std::path::PathBuf;
 
     const BATTLEWAY_PROGRAM_ID: Address =
-        address!("59EzMKfyRwBQbnnXr7wRPNovJ54WSAx1hxZyBu7iLx4m");
+        address!("9wesReTBZH3HYvPKsowdCshZacyVpcmXufg6jhm4Wgg7");
     const DELEGATION_PROGRAM_ID: Address =
         address!("DELeGGvXpWV2fqJUhqcF5ZSYMS4JTLjteaAMARRSaeSh");
     const MAGIC_PROGRAM_ID: Address = address!("Magic11111111111111111111111111111111111111");

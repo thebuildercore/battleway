@@ -6,13 +6,13 @@ resolution = true
 skip-lint = false
 
 [programs.localnet]
-battleway = "59EzMKfyRwBQbnnXr7wRPNovJ54WSAx1hxZyBu7iLx4m"
+battleway = "9wesReTBZH3HYvPKsowdCshZacyVpcmXufg6jhm4Wgg7"
 
 [registry]
 url = "https://api.apr.dev"
 
 [programs.devnet]
-battleway = "59EzMKfyRwBQbnnXr7wRPNovJ54WSAx1hxZyBu7iLx4m"
+battleway = "9wesReTBZH3HYvPKsowdCshZacyVpcmXufg6jhm4Wgg7"
 
 [provider]
 cluster = "localnet"

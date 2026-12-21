@@ -1,5 +1,5 @@
 {
-  "address": "59EzMKfyRwBQbnnXr7wRPNovJ54WSAx1hxZyBu7iLx4m",
+  "address": "9wesReTBZH3HYvPKsowdCshZacyVpcmXufg6jhm4Wgg7",
   "metadata": {
     "name": "battleway",
     "version": "0.1.0",
@@ -239,38 +239,38 @@
             "program": {
               "kind": "const",
               "value": [
-                61,
-                139,
-                54,
-                27,
-                246,
+                132,
+                221,
+                173,
+                156,
+                16,
+                198,
+                218,
+                243,
+                155,
+                68,
+                88,
                 81,
-                122,
-                10,
-                179,
-                181,
-                41,
-                162,
-                8,
-                65,
-                252,
-                254,
-                249,
-                204,
-                70,
-                22,
-                240,
-                175,
+                15,
+                90,
+                84,
+                92,
+                190,
+                247,
+                208,
+                91,
+                75,
+                222,
+                32,
+                156,
+                48,
+                35,
                 29,
-                231,
-                138,
-                185,
-                139,
-                236,
-                106,
-                168,
+                112,
                 223,
-                222
+                11,
+                100,
+                144
               ]
             }
           }
@@ -369,7 +369,7 @@
         },
         {
           "name": "owner_program",
-          "address": "59EzMKfyRwBQbnnXr7wRPNovJ54WSAx1hxZyBu7iLx4m"
+          "address": "9wesReTBZH3HYvPKsowdCshZacyVpcmXufg6jhm4Wgg7"
         },
         {
           "name": "delegation_program",

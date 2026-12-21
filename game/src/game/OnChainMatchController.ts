@@ -84,9 +84,7 @@ export class OnChainMatchController {
   }
 
   public start(initialLobbyId?: string | null): void {
-    if (initialLobbyId) {
-      this.selectedLobbyId = initialLobbyId;
-    }
+    this.selectedLobbyId = initialLobbyId ?? null;
     this.active = true;
     void this.trySilentWalletReconnect();
     void this.refreshAll();

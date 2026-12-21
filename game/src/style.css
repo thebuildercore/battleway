@@ -875,6 +875,48 @@ body,
   text-align: center;
 }
 
+.lobby-share {
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(0, 245, 212, 0.22);
+  background: rgba(0, 245, 212, 0.05);
+  text-align: left;
+}
+
+.lobby-share-label {
+  margin-bottom: 6px;
+  color: var(--cyan);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+}
+
+.lobby-share-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lobby-share-url {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.28);
+  color: var(--text);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: all;
+}
+
+.lobby-share-row .secondary-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .modal-footer-links {
   display: flex;
   justify-content: center;

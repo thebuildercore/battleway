@@ -18,9 +18,28 @@ const initialMode: GameMode =
   params.get('mode') === 'devnet' || initialLobbyId !== null ? 'DEVNET' : 'LOCAL';
 
 let mode: GameMode = initialMode;
+let lastDevnetLobbyId: string | null = initialLobbyId;
+let syncedDevnetLobbyId: string | null | undefined = undefined;
 let simulator: LocalMatchSimulator;
 let onChain: OnChainMatchController;
 let hud: HudOverlay;
+
+function syncDevnetLobbyUrl(lobbyId: string | null): void {
+  lastDevnetLobbyId = lobbyId;
+  if (mode !== 'DEVNET' || syncedDevnetLobbyId === lobbyId) return;
+  syncedDevnetLobbyId = lobbyId;
+  const url = new URL(window.location.href);
+  url.searchParams.set('mode', 'devnet');
+  if (lobbyId) {
+    url.searchParams.set('lobby', lobbyId);
+  } else {
+    url.searchParams.delete('lobby');
+  }
+  const next = url.toString();
+  if (next !== window.location.href) {
+    window.history.replaceState({}, '', next);
+  }
+}
 
 const engine = new GameEngine(container, {
   onLaneMove: (targetLane) => {
@@ -75,6 +94,7 @@ simulator = new LocalMatchSimulator(
 
 onChain = new OnChainMatchController(engine, (snapshot, viewState, feedMessage) => {
   if (mode === 'DEVNET') {
+    syncDevnetLobbyUrl(viewState.selectedLobbyId);
     hud.renderOnChain(snapshot, viewState, feedMessage);
   }
 });
@@ -86,13 +106,21 @@ function setMode(nextMode: GameMode): void {
   if (nextMode === 'DEVNET') {
     simulator.stop();
     url.searchParams.set('mode', 'devnet');
+    if (lastDevnetLobbyId) {
+      url.searchParams.set('lobby', lastDevnetLobbyId);
+    } else {
+      url.searchParams.delete('lobby');
+    }
     window.history.replaceState({}, '', url.toString());
-    onChain.start(initialLobbyId);
+    syncedDevnetLobbyId = lastDevnetLobbyId;
+    onChain.start(lastDevnetLobbyId);
   } else {
+    lastDevnetLobbyId = onChain.getViewState().selectedLobbyId;
     onChain.stop();
     url.searchParams.delete('mode');
     url.searchParams.delete('lobby');
     window.history.replaceState({}, '', url.toString());
+    syncedDevnetLobbyId = undefined;
     simulator.enterLobby(1);
   }
 }

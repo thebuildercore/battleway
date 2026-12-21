@@ -21,6 +21,15 @@ import { DEFAULT_PUBKEY_STR } from './solana/BattlewayClient';
 
 export type GameMode = 'LOCAL' | 'DEVNET';
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export class HudOverlay {
   private root: HTMLElement;
   private engine: GameEngine;
@@ -28,6 +37,7 @@ export class HudOverlay {
   private onChain: OnChainMatchController;
   private onModeChange: (mode: GameMode) => void;
   private lastFeed = 'LOBBY READY — CLICK START MATCH';
+  private copyState: { lobbyId: string; ok: boolean; at: number } | null = null;
 
   constructor(
     root: HTMLElement,
@@ -62,6 +72,54 @@ export class HudOverlay {
         const next = btn.dataset.mode === 'DEVNET' ? 'DEVNET' : 'LOCAL';
         this.onModeChange(next);
       });
+    });
+  }
+
+  private buildInviteUrl(lobbyId: string): string {
+    const url = new URL(window.location.href);
+    url.searchParams.set('mode', 'devnet');
+    url.searchParams.set('lobby', lobbyId);
+    return url.toString();
+  }
+
+  private copyButtonLabel(lobbyId: string): string {
+    const recent =
+      this.copyState &&
+      this.copyState.lobbyId === lobbyId &&
+      Date.now() - this.copyState.at < 2500
+        ? this.copyState
+        : null;
+    if (!recent) return 'COPY INVITE LINK';
+    return recent.ok ? 'COPIED ✓' : 'COPY FAILED';
+  }
+
+  private async copyInviteLink(lobbyId: string): Promise<void> {
+    const inviteUrl = this.buildInviteUrl(lobbyId);
+    let ok = false;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(inviteUrl);
+        ok = true;
+      } else {
+        const textarea = document.createElement('textarea');
+        textarea.value = inviteUrl;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        ok = document.execCommand('copy');
+        textarea.remove();
+      }
+    } catch {
+      ok = false;
+    }
+    this.copyState = { lobbyId, ok, at: Date.now() };
+    const label = ok ? 'COPIED ✓' : 'COPY FAILED';
+    this.root.querySelectorAll<HTMLButtonElement>('[data-copy-lobby]').forEach((btn) => {
+      if (btn.dataset.copyLobby === lobbyId) {
+        btn.textContent = label;
+      }
     });
   }
 
@@ -686,16 +744,34 @@ export class HudOverlay {
       actionHtml = `<div class="feed-banner" style="color:var(--emerald)">MATCH SETTLED ON-CHAIN!</div>`;
     }
 
+    const lobbyIdStr = lobby.id.toString();
+    const inviteUrlHtml = escapeHtml(this.buildInviteUrl(lobbyIdStr));
+    const inviteHtml =
+      lobby.status === 'Waiting'
+        ? `
+          <div class="lobby-share">
+            <div class="lobby-share-label">INVITE LINK — OTHERS OPEN THIS, CONNECT A WALLET &amp; JOIN</div>
+            <div class="lobby-share-row">
+              <div class="lobby-share-url" title="${inviteUrlHtml}">${inviteUrlHtml}</div>
+              <button id="btn-copy-invite" class="secondary-btn" data-copy-lobby="${lobbyIdStr}" title="Copy lobby invite link">
+                ${this.copyButtonLabel(lobbyIdStr)}
+              </button>
+            </div>
+          </div>
+        `
+        : '';
+
     return `
       <div class="modal-backdrop">
         <div class="modal-card" style="width:min(94vw, 520px)">
           <div class="modal-title" style="color:var(--cyan)">
-            LOBBY #${lobby.id.toString()} ${game ? `• ${game.status.toUpperCase()}` : `• ${lobby.status.toUpperCase()}`}
+            LOBBY #${lobbyIdStr} ${game ? `• ${game.status.toUpperCase()}` : `• ${lobby.status.toUpperCase()}`}
           </div>
           <div class="modal-sub">
             Pot: <strong>${formatTokenAmount(lobby.stakeAmount * 5n)} USDC</strong> •
             ${state.delegation.isDelegated ? `ER: <strong>${state.delegation.fqdn}</strong>` : 'Layer: <strong>Solana Devnet Base</strong>'}
           </div>
+          ${inviteHtml}
           <div class="standings-list">${slotsHtml}</div>
           ${actionHtml}
           <div class="modal-actions" style="margin-top:12px;">
@@ -746,6 +822,13 @@ export class HudOverlay {
       btn.addEventListener('click', () => {
         const id = btn.dataset.selectLobby ?? null;
         this.onChain.selectLobby(id);
+      });
+    });
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-copy-lobby]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.dataset.copyLobby;
+        if (id) void this.copyInviteLink(id);
       });
     });
 

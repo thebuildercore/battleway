@@ -3,7 +3,10 @@ use anchor_lang::prelude::*;
 /// Maximum protocol fee, in basis points (10%).
 pub const MAX_FEE_BPS: u16 = 1_000;
 
-/// Players per lobby.
+/// Minimum players required to start a lobby.
+pub const MIN_PLAYERS: usize = 2;
+
+/// Maximum players per lobby.
 pub const MAX_PLAYERS: usize = 5;
 
 /// Initial lives per player.

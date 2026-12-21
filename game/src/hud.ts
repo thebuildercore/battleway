@@ -649,7 +649,7 @@ export class HudOverlay {
                   <div>
                     <strong>LOBBY #${l.id.toString()}</strong>
                     <span class="lobby-status-pill ${l.status.toLowerCase()}">${l.status}</span>
-                    <div class="lobby-row-sub">${l.joined}/5 players • creator ${shortKey(l.creator, 3)}</div>
+                    <div class="lobby-row-sub">${l.joined}/${BATTLEWAY_CONFIG.maxPlayers} players • creator ${shortKey(l.creator, 3)}</div>
                   </div>
                   <button class="secondary-btn" data-select-lobby="${l.id.toString()}" style="padding:7px 12px;">
                     OPEN
@@ -691,23 +691,39 @@ export class HudOverlay {
     const alreadyJoined = Boolean(
       walletPk && lobby.players.slice(0, lobby.joined).includes(walletPk)
     );
-    const slotsHtml = lobby.players
-      .map((pk, idx) => {
-        const filled = idx < lobby.joined && pk !== DEFAULT_PUBKEY_STR;
-        const isYou = filled && pk === walletPk;
-        const lives = game ? game.lives[idx] : filled ? 3 : 0;
-        const winner =
-          game && (game.status === 'Finished' || game.status === 'Settled')
-            ? (game.winnersMask & (1 << idx)) !== 0
-            : false;
-        return `
-          <div class="standing-item ${isYou ? 'local' : ''}">
-            <span>#${idx + 1} ${filled ? `${shortKey(pk, 5)}${isYou ? ' (YOU)' : ''}` : 'OPEN SLOT'}</span>
-            <span>${winner ? '🏆 WINNER' : game ? `♥ ${lives}/3` : filled ? 'JOINED' : 'WAITING'}</span>
-          </div>
-        `;
-      })
-      .join('');
+    const joinedSlots = lobby.players
+      .slice(0, lobby.joined)
+      .map((pk, idx) => ({ pk, idx }))
+      .filter(({ pk }) => pk !== DEFAULT_PUBKEY_STR);
+    const slotsHtml = joinedSlots.length
+      ? joinedSlots
+          .map(({ pk, idx }) => {
+            const isYou = pk === walletPk;
+            const lives = game ? game.lives[idx] : 3;
+            const winner =
+              game && (game.status === 'Finished' || game.status === 'Settled')
+                ? (game.winnersMask & (1 << idx)) !== 0
+                : false;
+            return `
+              <div class="standing-item ${isYou ? 'local' : ''}">
+                <span>#${idx + 1} ${shortKey(pk, 5)}${isYou ? ' (YOU)' : ''}</span>
+                <span>${winner ? '🏆 WINNER' : game ? `♥ ${Math.max(0, lives)}/3` : 'JOINED'}</span>
+              </div>
+            `;
+          })
+          .join('')
+      : `<div class="lobby-empty">No players joined yet — be the first!</div>`;
+
+    const startControlsHtml = (noteHtml = ''): string => `
+      ${noteHtml}
+      <div class="modal-actions" style="margin-bottom:10px; justify-content:center;">
+        <button class="lvl-pill ${state.selectedIntervalSecs === 5 ? 'active' : ''}" data-interval="5">5s WINDOW</button>
+        <button class="lvl-pill ${state.selectedIntervalSecs === 10 ? 'active' : ''}" data-interval="10">10s WINDOW</button>
+      </div>
+      <button id="btn-start-game" class="play-again-btn" ${busy || !alreadyJoined ? 'disabled' : ''}>
+        ${alreadyJoined ? (busy ? state.pendingAction : `START GAME (${state.selectedIntervalSecs}s)`) : 'ONLY JOINED PLAYERS CAN START'}
+      </button>
+    `;
 
     let actionHtml = '';
     if (!state.wallet.connected) {
@@ -715,20 +731,20 @@ export class HudOverlay {
     } else if (!game) {
       if (lobby.status === 'Waiting') {
         if (!alreadyJoined) {
-          actionHtml = `<button id="btn-join-lobby" class="play-again-btn" ${busy ? 'disabled' : ''}>${busy ? state.pendingAction : `JOIN LOBBY (${stakeFormatted} USDC)`}</button>`;
+          const readyNote =
+            lobby.joined >= BATTLEWAY_CONFIG.minPlayers
+              ? `<div class="feed-banner" style="margin-bottom:8px;">${lobby.joined}/${BATTLEWAY_CONFIG.maxPlayers} JOINED — JOIN TO PLAY OR WAIT FOR MORE</div>`
+              : '';
+          actionHtml = `${readyNote}<button id="btn-join-lobby" class="play-again-btn" ${busy ? 'disabled' : ''}>${busy ? state.pendingAction : `JOIN LOBBY (${stakeFormatted} USDC)`}</button>`;
+        } else if (lobby.joined >= BATTLEWAY_CONFIG.minPlayers) {
+          actionHtml = startControlsHtml(
+            `<div class="lobby-row-sub" style="text-align:center; margin-bottom:8px;">${lobby.joined}/${BATTLEWAY_CONFIG.maxPlayers} joined — start now or wait for more (up to ${BATTLEWAY_CONFIG.maxPlayers})</div>`
+          );
         } else {
-          actionHtml = `<div class="feed-banner">WAITING FOR ${5 - lobby.joined} MORE PLAYER(S) TO JOIN…</div>`;
+          actionHtml = `<div class="feed-banner">WAITING FOR AT LEAST 1 MORE PLAYER (${BATTLEWAY_CONFIG.minPlayers}-${BATTLEWAY_CONFIG.maxPlayers} PLAYERS)…</div>`;
         }
       } else if (lobby.status === 'Active') {
-        actionHtml = `
-          <div class="modal-actions" style="margin-bottom:10px; justify-content:center;">
-            <button class="lvl-pill ${state.selectedIntervalSecs === 5 ? 'active' : ''}" data-interval="5">5s WINDOW</button>
-            <button class="lvl-pill ${state.selectedIntervalSecs === 10 ? 'active' : ''}" data-interval="10">10s WINDOW</button>
-          </div>
-          <button id="btn-start-game" class="play-again-btn" ${busy || !alreadyJoined ? 'disabled' : ''}>
-            ${alreadyJoined ? (busy ? state.pendingAction : `START GAME (${state.selectedIntervalSecs}s)`) : 'ONLY JOINED PLAYERS CAN START'}
-          </button>
-        `;
+        actionHtml = startControlsHtml();
       } else {
         actionHtml = `<div class="feed-banner">LOBBY ${lobby.status.toUpperCase()}</div>`;
       }
@@ -768,7 +784,8 @@ export class HudOverlay {
             LOBBY #${lobbyIdStr} ${game ? `• ${game.status.toUpperCase()}` : `• ${lobby.status.toUpperCase()}`}
           </div>
           <div class="modal-sub">
-            Pot: <strong>${formatTokenAmount(lobby.stakeAmount * 5n)} USDC</strong> •
+            Pot: <strong>${formatTokenAmount(lobby.stakeAmount * BigInt(lobby.joined))} USDC</strong> •
+            ${lobby.joined}/${BATTLEWAY_CONFIG.maxPlayers} players •
             ${state.delegation.isDelegated ? `ER: <strong>${state.delegation.fqdn}</strong>` : 'Layer: <strong>Solana Devnet Base</strong>'}
           </div>
           ${inviteHtml}

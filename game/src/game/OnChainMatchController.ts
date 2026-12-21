@@ -316,8 +316,17 @@ export class OnChainMatchController {
     if (!this.config) return 'CONFIG PDA NOT FOUND ON DEVNET';
     if (!lobby) return `${this.lobbies.length} LOBBIES ON DEVNET • CONFIG ${shortKey(CONFIG_PDA.toBase58(), 3)}`;
     if (!this.game) {
-      if (lobby.status === 'Waiting') return `LOBBY #${lobby.id} WAITING (${lobby.joined}/5 PLAYERS)`;
-      if (lobby.status === 'Active') return `LOBBY #${lobby.id} FULL — START GAME`;
+      const min = BATTLEWAY_CONFIG.minPlayers;
+      const max = BATTLEWAY_CONFIG.maxPlayers;
+      if (lobby.status === 'Waiting') {
+        if (lobby.joined < min) {
+          return `LOBBY #${lobby.id} WAITING (${lobby.joined}/${max} PLAYERS • NEED ${min - lobby.joined} MORE)`;
+        }
+        return `LOBBY #${lobby.id} READY (${lobby.joined}/${max} PLAYERS • START OR WAIT)`;
+      }
+      if (lobby.status === 'Active') {
+        return `LOBBY #${lobby.id} FULL (${lobby.joined}/${max}) — START GAME`;
+      }
       return `LOBBY #${lobby.id} ${lobby.status.toUpperCase()}`;
     }
     if (!this.delegation.isDelegated && this.game.status === 'Created') {

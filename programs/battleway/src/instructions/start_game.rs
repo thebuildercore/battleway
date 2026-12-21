@@ -1,5 +1,6 @@
 use anchor_lang::prelude::*;
 
+use crate::constants::{INITIAL_LIVES, MAX_PLAYERS, MIN_PLAYERS};
 use crate::errors::BattlewayError;
 use crate::events::GameStarted;
 use crate::state::{Game, GameStatus, Lobby, LobbyStatus, Phase};
@@ -31,9 +32,11 @@ pub struct StartGame<'info> {
 pub fn handler(ctx: Context<StartGame>, interval_secs: u32) -> Result<()> {
     let lobby = &mut ctx.accounts.lobby;
     let player_key = ctx.accounts.player.key();
+    let joined = lobby.joined as usize;
 
     require!(
-        lobby.status == LobbyStatus::Active,
+        matches!(lobby.status, LobbyStatus::Waiting | LobbyStatus::Active)
+            && (MIN_PLAYERS..=MAX_PLAYERS).contains(&joined),
         BattlewayError::LobbyNotActive
     );
     require!(
@@ -45,7 +48,7 @@ pub fn handler(ctx: Context<StartGame>, interval_secs: u32) -> Result<()> {
         BattlewayError::GameAlreadyStarted
     );
     require!(
-        lobby.players[..lobby.joined as usize].contains(&player_key),
+        lobby.players[..joined].contains(&player_key),
         BattlewayError::NotAPlayer
     );
 
@@ -54,8 +57,9 @@ pub fn handler(ctx: Context<StartGame>, interval_secs: u32) -> Result<()> {
     game.status = GameStatus::Created;
     game.phase = Phase::Idle;
     game.players = lobby.players;
-    game.lives = [3; 5];
-    game.predictions = [0; 5];
+    game.lives = [0; MAX_PLAYERS];
+    game.lives[..joined].fill(INITIAL_LIVES);
+    game.predictions = [0; MAX_PLAYERS];
     game.winners_mask = 0;
     game.window_index = 0;
     game.interval_secs = interval_secs;
@@ -69,6 +73,8 @@ pub fn handler(ctx: Context<StartGame>, interval_secs: u32) -> Result<()> {
     game.created_at = Clock::get()?.unix_timestamp;
 
     lobby.game = game.key();
+    // Active means the lobby is closed to new joins and the game has started.
+    lobby.status = LobbyStatus::Active;
 
     emit!(GameStarted {
         lobby: lobby.key(),

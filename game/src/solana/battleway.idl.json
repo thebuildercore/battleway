@@ -1457,7 +1457,7 @@
     {
       "code": 6029,
       "name": "InvalidPayoutAccounts",
-      "msg": "expected 5 player ATAs in slot order plus the fee recipient ATA"
+      "msg": "expected one ATA per joined player in slot order plus the fee recipient ATA"
     }
   ],
   "types": [

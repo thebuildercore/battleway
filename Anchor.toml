@@ -12,7 +12,7 @@ battleway = "59EzMKfyRwBQbnnXr7wRPNovJ54WSAx1hxZyBu7iLx4m"
 url = "https://api.apr.dev"
 
 [programs.devnet]
-battleway = "9wesReTBZH3HYvPKsowdCshZacyVpcmXufg6jhm4Wgg7"
+battleway = "59EzMKfyRwBQbnnXr7wRPNovJ54WSAx1hxZyBu7iLx4m"
 
 [provider]
 cluster = "localnet"
@@ -26,6 +26,7 @@ startup_wait = 5000
 shutdown_wait = 2000
 upgradeable = false
 
+# Local-only test harnesses (never deploy these to devnet).
 [[test.genesis]]
 address = "KeyspM2ssCJbqUhQ4k7sveSiY4WjnYsrXkC8oDbwde5"
 program = "tests/fixtures/session_keys.so"
@@ -39,7 +40,7 @@ address = "Magic11111111111111111111111111111111111111"
 program = "tests/fixtures/mock_oracle.so"
 
 [test.validator]
-bind_address = "0.0.0.0"
+bind_address = "127.0.0.1"
 ledger = ".anchor/test-ledger"
 rpc_port = 8899
 

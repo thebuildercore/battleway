@@ -119,7 +119,7 @@ export const BATTLEWAY_ERROR_MESSAGES: Record<number, string> = {
   6007: 'You already joined this lobby.',
   6008: 'Interval must be 5 or 10 seconds.',
   6009: 'Connected wallet is not a player in this lobby.',
-  6010: 'Lobby is not active yet (needs 5/5 players).',
+  6010: 'Lobby is not ready (needs 2-5 joined players and no started game).',
   6011: 'Game already started for this lobby.',
   6012: 'Game has not started for this lobby.',
   6013: 'Oracle feed account is not SOL/USD.',
@@ -138,5 +138,5 @@ export const BATTLEWAY_ERROR_MESSAGES: Record<number, string> = {
   6026: 'Round time cap has not been reached yet.',
   6027: 'Game is not finished yet.',
   6028: 'Game or lobby is already settled.',
-  6029: 'Invalid payout accounts (requires 5 player ATAs + fee ATA).',
+  6029: 'Invalid payout accounts (requires one ATA per joined player plus fee ATA).',
 };

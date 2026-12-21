@@ -1358,7 +1358,8 @@ describe("T8 finalize_game + settle_payout", () => {
     const lobby = lobbyPda(lobbyId);
     const game = gamePda(lobby);
     const lobbyAcc = await program.account.lobby.fetch(lobby);
-    const playerOwners = overrides.playerOwners ?? lobbyAcc.players;
+    const playerOwners =
+      overrides.playerOwners ?? lobbyAcc.players.slice(0, lobbyAcc.joined);
     const remaining = playerOwners.map((owner) => ({
       pubkey: ataFor(owner),
       isWritable: true,
@@ -1695,5 +1696,292 @@ describe("T8 finalize_game + settle_payout", () => {
         "AlreadySettled"
       );
     });
+  });
+});
+
+describe("T9 2-5 player lobbies", () => {
+  const ORACLE_FEED = new anchor.web3.PublicKey(
+    "ENYwebBThHzmzwPLAQvCucUTsjyfBSZdD9ViXksS4jPu"
+  );
+  const ORACLE_PROGRAM = new anchor.web3.PublicKey(
+    "PriCems5tHihc6UDXDjzjeawomAwBduWMGAi8ZUjppd"
+  );
+  const UP = 1;
+  const DOWN = 2;
+  let feeAta: anchor.web3.PublicKey;
+
+  function setPriceIx(price: number) {
+    const data = Buffer.alloc(9);
+    data[0] = 0;
+    data.writeBigInt64LE(BigInt(price), 1);
+    return new anchor.web3.TransactionInstruction({
+      programId: ORACLE_PROGRAM,
+      keys: [{ pubkey: ORACLE_FEED, isSigner: false, isWritable: true }],
+      data,
+    });
+  }
+
+  function openWindowIx(game: anchor.web3.PublicKey) {
+    return program.methods
+      .openWindow()
+      .accountsPartial({ game })
+      .instruction();
+  }
+
+  function predictIx(
+    game: anchor.web3.PublicKey,
+    signer: anchor.web3.Keypair,
+    player: anchor.web3.PublicKey,
+    direction: number
+  ) {
+    return program.methods
+      .predict(direction)
+      .accountsPartial({
+        payer: signer.publicKey,
+        game,
+        player,
+        sessionToken: null,
+      })
+      .instruction();
+  }
+
+  function lockWindowIx(game: anchor.web3.PublicKey) {
+    return program.methods
+      .lockWindow()
+      .accountsPartial({ game, priceFeed: ORACLE_FEED })
+      .instruction();
+  }
+
+  function settleWindowIx(game: anchor.web3.PublicKey) {
+    return program.methods
+      .settleWindow()
+      .accountsPartial({ game, priceFeed: ORACLE_FEED })
+      .instruction();
+  }
+
+  function startGameIx(
+    lobby: anchor.web3.PublicKey,
+    signer: anchor.web3.Keypair,
+    intervalSecs = 5
+  ) {
+    return program.methods
+      .startGame(intervalSecs)
+      .accountsPartial({
+        player: signer.publicKey,
+        lobby,
+        game: gamePda(lobby),
+        systemProgram: anchor.web3.SystemProgram.programId,
+      })
+      .signers([signer])
+      .rpc();
+  }
+
+  async function buildSettlePayoutIx(
+    lobbyId: number,
+    overrides: {
+      playerOwners?: anchor.web3.PublicKey[];
+      includeFee?: boolean;
+    } = {}
+  ) {
+    const lobby = lobbyPda(lobbyId);
+    const game = gamePda(lobby);
+    const lobbyAcc = await program.account.lobby.fetch(lobby);
+    const playerOwners =
+      overrides.playerOwners ?? lobbyAcc.players.slice(0, lobbyAcc.joined);
+    const remaining = playerOwners.map((owner) => ({
+      pubkey: ataFor(owner),
+      isWritable: true,
+      isSigner: false,
+    }));
+    if (overrides.includeFee !== false) {
+      remaining.push({ pubkey: feeAta, isWritable: true, isSigner: false });
+    }
+    return program.methods
+      .settlePayout()
+      .accountsPartial({
+        caller: admin,
+        config: configPda,
+        lobby,
+        game,
+        mint,
+        vault: vaultAta(lobby),
+        tokenProgram: TOKEN_PROGRAM_ID,
+      })
+      .remainingAccounts(remaining)
+      .instruction();
+  }
+
+  async function tokenAmount(owner: anchor.web3.PublicKey) {
+    return BigInt((await getAccount(provider.connection, ataFor(owner))).amount);
+  }
+
+  async function waitUntilUnixTime(ts: number) {
+    for (;;) {
+      if ((await getClockUnixTimestamp()) >= ts) return;
+      await sleep(250);
+    }
+  }
+
+  async function playWindow(
+    game: anchor.web3.PublicKey,
+    keys: anchor.web3.Keypair[],
+    predictions: Array<[number, number]>,
+    openPrice: number,
+    settlePrice: number
+  ) {
+    const ixs = [await openWindowIx(game)];
+    const signers: anchor.web3.Keypair[] = [];
+    for (const [slot, direction] of predictions) {
+      ixs.push(
+        await predictIx(game, keys[slot], keys[slot].publicKey, direction)
+      );
+      signers.push(keys[slot]);
+    }
+    await sendTx(ixs, signers);
+
+    let g = await program.account.game.fetch(game);
+    await waitUntilUnixTime(g.commitDeadline.toNumber());
+    await sendTx([setPriceIx(openPrice), await lockWindowIx(game)]);
+
+    g = await program.account.game.fetch(game);
+    await waitUntilUnixTime(g.settleAt.toNumber());
+    await sendTx([setPriceIx(settlePrice), await settleWindowIx(game)]);
+    return program.account.game.fetch(game);
+  }
+
+  before(async () => {
+    const info = await getOrCreateAssociatedTokenAccount(
+      provider.connection,
+      payer,
+      mint,
+      feeRecipient
+    );
+    feeAta = info.address;
+  });
+
+  it("starts with two players, blocks late joins, and pays a 2-player pot", async () => {
+    const lobby = lobbyPda(13);
+    const game = gamePda(lobby);
+    await createLobbyIx(lobby);
+
+    const { player: p0 } = await fundedPlayer(2 * STAKE);
+    await joinLobbyIx(lobby, p0);
+    await expectError(startGameIx(lobby, p0), "LobbyNotActive");
+
+    const { player: p1 } = await fundedPlayer(2 * STAKE);
+    await joinLobbyIx(lobby, p1);
+
+    let lobbyAcc = await program.account.lobby.fetch(lobby);
+    assert.equal(lobbyAcc.joined, 2);
+    assert.deepEqual(lobbyAcc.status, { waiting: {} });
+
+    await startGameIx(lobby, p1);
+
+    const g = await program.account.game.fetch(game);
+    assert.deepEqual(g.lives, [3, 3, 0, 0, 0]);
+    assert.deepEqual(g.predictions, [0, 0, 0, 0, 0]);
+    assert.ok(g.players[0].equals(p0.publicKey));
+    assert.ok(g.players[1].equals(p1.publicKey));
+    for (let i = 2; i < 5; i++) {
+      assert.ok(g.players[i].equals(anchor.web3.PublicKey.default));
+    }
+    lobbyAcc = await program.account.lobby.fetch(lobby);
+    assert.deepEqual(lobbyAcc.status, { active: {} });
+    assert.ok(lobbyAcc.game.equals(game));
+
+    const { player: late } = await fundedPlayer(2 * STAKE);
+    await expectError(joinLobbyIx(lobby, late), "LobbyNotWaiting");
+    await expectError(
+      startGameIx(lobby, p0),
+      /already in use|already initialized|GameAlreadyStarted/i
+    );
+
+    const keys = [p0, p1];
+    const predictions: Array<[number, number]> = [
+      [0, UP],
+      [1, DOWN],
+    ];
+    let live = await playWindow(game, keys, predictions, 510_000_000, 511_000_000);
+    assert.deepEqual(live.lives, [3, 2, 0, 0, 0]);
+    assert.deepEqual(live.status, { live: {} });
+    live = await playWindow(game, keys, predictions, 512_000_000, 513_000_000);
+    assert.deepEqual(live.lives, [3, 1, 0, 0, 0]);
+    assert.deepEqual(live.status, { live: {} });
+    live = await playWindow(game, keys, predictions, 514_000_000, 515_000_000);
+    assert.deepEqual(live.lives, [3, 0, 0, 0, 0]);
+    assert.deepEqual(live.status, { finished: {} });
+    assert.equal(live.winnersMask, 0b00001);
+
+    await expectError(
+      sendTx([
+        await buildSettlePayoutIx(13, {
+          playerOwners: [p1.publicKey, p0.publicKey],
+        }),
+      ]),
+      "Unauthorized"
+    );
+    await expectError(
+      sendTx([await buildSettlePayoutIx(13, { includeFee: false })]),
+      "InvalidPayoutAccounts"
+    );
+
+    const before0 = await tokenAmount(p0.publicKey);
+    const before1 = await tokenAmount(p1.publicKey);
+    const feeBefore = await tokenAmount(feeRecipient);
+
+    await sendTx([await buildSettlePayoutIx(13)]);
+
+    assert.equal((await tokenAmount(p0.publicKey)) - before0, 1_990_000n);
+    assert.equal(await tokenAmount(p1.publicKey), before1);
+    assert.equal((await tokenAmount(feeRecipient)) - feeBefore, 10_000n);
+    assert.isNull(await provider.connection.getAccountInfo(vaultAta(lobby)));
+
+    live = await program.account.game.fetch(game);
+    lobbyAcc = await program.account.lobby.fetch(lobby);
+    assert.deepEqual(live.status, { settled: {} });
+    assert.deepEqual(lobbyAcc.status, { settled: {} });
+    await expectError(
+      sendTx([await buildSettlePayoutIx(13)]),
+      "AlreadySettled"
+    );
+  });
+
+  it("starts with three or four players and leaves inactive slots dead", async () => {
+    for (const [lobbyId, count] of [
+      [14, 3],
+      [15, 4],
+    ] as const) {
+      const lobby = lobbyPda(lobbyId);
+      const game = gamePda(lobby);
+      await createLobbyIx(lobby);
+      const players: anchor.web3.Keypair[] = [];
+      for (let i = 0; i < count; i++) {
+        const { player } = await fundedPlayer(2 * STAKE);
+        await joinLobbyIx(lobby, player);
+        players.push(player);
+      }
+
+      let lobbyAcc = await program.account.lobby.fetch(lobby);
+      assert.equal(lobbyAcc.joined, count);
+      assert.deepEqual(lobbyAcc.status, { waiting: {} });
+
+      await startGameIx(lobby, players[count - 1], 10);
+
+      const g = await program.account.game.fetch(game);
+      assert.deepEqual(
+        g.lives,
+        [0, 1, 2, 3, 4].map((slot) => (slot < count ? 3 : 0))
+      );
+      assert.equal(g.intervalSecs, 10);
+      for (let slot = 0; slot < 5; slot++) {
+        assert.ok(
+          g.players[slot].equals(
+            slot < count ? players[slot].publicKey : anchor.web3.PublicKey.default
+          )
+        );
+      }
+      lobbyAcc = await program.account.lobby.fetch(lobby);
+      assert.deepEqual(lobbyAcc.status, { active: {} });
+    }
   });
 });

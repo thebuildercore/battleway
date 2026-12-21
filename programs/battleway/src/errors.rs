@@ -60,6 +60,6 @@ pub enum BattlewayError {
     GameNotFinished,
     #[msg("game or lobby is already settled")]
     AlreadySettled,
-    #[msg("expected 5 player ATAs in slot order plus the fee recipient ATA")]
+    #[msg("expected one ATA per joined player in slot order plus the fee recipient ATA")]
     InvalidPayoutAccounts,
 }

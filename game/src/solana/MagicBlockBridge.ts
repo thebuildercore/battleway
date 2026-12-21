@@ -1,6 +1,6 @@
 import { LEVELS, MAX_HP, PLAYER_COLORS } from '../game/constants';
 import type { MarketDirection, MatchPhase, PlayerState, RoomSnapshot } from '../game/types';
-import { shortKey } from './config';
+import { BATTLEWAY_CONFIG, shortKey } from './config';
 import { DEFAULT_PUBKEY_STR } from './BattlewayClient';
 import {
   DIRECTION_DOWN,
@@ -52,20 +52,21 @@ export function mapOnChainGameToSnapshot(
   const levelCfg = LEVELS[0]; // Level 1 = SOL/USD matching deployed MagicBlock oracle feed
 
   if (!game) {
+    const joined = Math.min(lobby?.joined ?? 0, BATTLEWAY_CONFIG.maxPlayers);
     const players: PlayerState[] = [];
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < joined; i++) {
       const pk = lobby?.players[i] ?? DEFAULT_PUBKEY_STR;
-      const filled = pk !== DEFAULT_PUBKEY_STR && i < (lobby?.joined ?? 0);
+      if (pk === DEFAULT_PUBKEY_STR) continue;
       players.push({
-        id: filled ? pk : `empty-slot-${i}`,
-        name: filled ? (pk === localPlayerPubkey ? `YOU (${shortKey(pk, 3)})` : shortKey(pk, 3)) : `SLOT #${i + 1}`,
-        isLocal: filled && pk === localPlayerPubkey,
+        id: pk,
+        name: pk === localPlayerPubkey ? `YOU (${shortKey(pk, 3)})` : shortKey(pk, 3),
+        isLocal: pk === localPlayerPubkey,
         isBot: false,
         lane: i,
         targetLane: i,
-        hp: filled ? MAX_HP : 0,
+        hp: MAX_HP,
         maxHp: MAX_HP,
-        alive: filled,
+        alive: true,
         activePowerUp: null,
         powerUpExpiresAt: 0,
         hasShield: false,
@@ -125,7 +126,20 @@ export function mapOnChainGameToSnapshot(
 
   const elapsedTime = game.startedAt > 0 ? Math.max(0, nowSecs - game.startedAt) : 0;
 
-  const players: PlayerState[] = game.players.map((pk, idx) => {
+  const activeSlots: number[] = [];
+  const joined = lobby?.joined ?? 0;
+  if (joined > 0) {
+    for (let idx = 0; idx < Math.min(joined, game.players.length); idx++) {
+      if (game.players[idx] !== DEFAULT_PUBKEY_STR) activeSlots.push(idx);
+    }
+  } else {
+    for (let idx = 0; idx < game.players.length; idx++) {
+      if (game.players[idx] !== DEFAULT_PUBKEY_STR) activeSlots.push(idx);
+    }
+  }
+
+  const players: PlayerState[] = activeSlots.map((idx) => {
+    const pk = game.players[idx];
     const lives = game.lives[idx] ?? 0;
     const alive = lives > 0;
     const pred = mapPrediction(game.predictions[idx]);

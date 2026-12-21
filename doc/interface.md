@@ -1,8 +1,10 @@
 # Battleway — Client / Unity Integration Interface
 
-Status: program implemented through T8 and verified by local tests (43 Rust unit tests, 47/47 Anchor
-local-validator integration tests, and 1 MagicSVM delegation/commit round-trip test). Devnet
-deployment and live ER propagation are T9 and have **not** been run yet.
+Status: program source supports 2–5 player lobbies and is verified by local tests (51 Rust unit
+tests, 49/49 Anchor local-validator integration tests, and 1 MagicSVM delegation/commit round-trip
+test). Program `59EzMKfyRwBQbnnXr7wRPNovJ54WSAx1hxZyBu7iLx4m` is deployed on devnet (previous
+5-player binary; upgrade with the 2–5 build pending) and its config PDA is initialized (see §1).
+Live devnet end-to-end routing/propagation/payout verification is still pending.
 
 Source of truth for clients: `idl/battleway.json`, a checked-in copy of `target/idl/battleway.json`.
 After any program change, run `anchor build` and refresh it with
@@ -12,8 +14,12 @@ After any program change, run `anchor build` and refresh it with
 
 | Item | Value |
 |---|---|
-| Program ID | `9wesReTBZH3HYvPKsowdCshZacyVpcmXufg6jhm4Wgg7` |
-| Target cluster | Solana / MagicBlock devnet (deploy pending T9; local validator for tests) |
+| Program ID | `59EzMKfyRwBQbnnXr7wRPNovJ54WSAx1hxZyBu7iLx4m` |
+| Target cluster | Solana / MagicBlock devnet (deployed; local validator for tests) |
+| Config PDA | `5gBKUEbnNGhB3EZQ9Q3PLtKvuuG9F3tynFjXziN5UyJH` |
+| Config admin | `CnEdG5B2bNiaWLWB7vop3oyR37DThiic8QepJca1ZNJr` (also program upgrade authority) |
+| Config init tx | `2SEAbmw5bZ9W1Tj7epMWRmExEHg5KmN4ckEQR7ehfxhYVn9bVpchQ1Aa1HXeUgLVWBVXeRgEBa8pNdwzHJePs2s6` |
+| Fee recipient | `HZWTVtZhufG7hZPg6B17BmSSvGivppiNmHkEsmLeH9Lh` |
 | Base RPC (devnet) | `https://rpc.magicblock.app/devnet` (or `https://api.devnet.solana.com`) |
 | Router (devnet) | `https://devnet-router.magicblock.app/` |
 | ER RPC (devnet) | `devnet.magicblock.app`, `devnet-as.magicblock.app`, `devnet-eu.magicblock.app`, `devnet-us.magicblock.app` — use the `fqdn` returned by the router |
@@ -86,9 +92,9 @@ current MVP — no cancel instruction is implemented).
 | `creator` | `Pubkey` | Lobby creator. |
 | `mint` | `Pubkey` | Copied from `Config.mint`. |
 | `stake_amount` | `u64` | Copied from `Config.stake_amount` at creation. |
-| `status` | `LobbyStatus` (`u8`) | `Waiting` → `Active` on 5th join; → `Settled` on payout. |
+| `status` | `LobbyStatus` (`u8`) | `Waiting` → `Active` on 5th join or on `start_game` when 2–5 joined; → `Settled` on payout. |
 | `players` | `[Pubkey; 5]` | Slot order is the game player index `0..4`; unfilled slots are default pubkey. |
-| `joined` | `u8` | Number of joined players (`0..5`). |
+| `joined` | `u8` | Number of joined players (`0..5`; `start_game` needs `2..=5`). |
 | `bump` | `u8` | PDA bump. |
 | `created_at` | `i64` | Unix seconds. |
 | `game` | `Pubkey` | Set by `start_game`; default pubkey before that. |
@@ -105,7 +111,7 @@ current MVP — no cancel instruction is implemented).
 | `status` | `GameStatus` (`u8`) | Lifecycle. |
 | `phase` | `Phase` (`u8`) | Current round phase. |
 | `players` | `[Pubkey; 5]` | Copied from `Lobby.players` at `start_game`. |
-| `lives` | `[u8; 5]` | Starts `[3, 3, 3, 3, 3]`; 0 = eliminated. |
+| `lives` | `[u8; 5]` | Starts `3` for joined slots and `0` for unused slots; 0 = eliminated/inactive. |
 | `predictions` | `[u8; 5]` | Current window: 0 none, 1 Up, 2 Down. |
 | `winners_mask` | `u8` | Bit `i` = player slot `i`; 0 while unfinished or all eliminated. |
 | `window_index` | `u32` | First window is 1. |
@@ -129,7 +135,9 @@ Account discriminators (first 8 bytes, decimal):
 
 ## 4. Game rules summary
 
-- Five players, three lives each, fixed equal stake from `Lobby.stake_amount` (1 USDC on devnet).
+- 2–5 joined players (`start_game` requires at least 2, at most 5), three lives each for joined
+  slots, fixed equal stake from `Lobby.stake_amount` (1 USDC on devnet). Unused slots are inactive
+  with 0 lives and never receive payouts.
 - Direction values: `1 = Up (jump)`, `2 = Down (slide)`; prediction `0 = no prediction`.
 - Each window:
   1. `open_window`: `phase = Committing`, `commit_deadline = now + 2`; first call transitions
@@ -148,14 +156,16 @@ Account discriminators (first 8 bytes, decimal):
 - `finish_timeout` is allowed only when `Game.status == Live`, `phase == Idle`, and
   `now >= round_ends_at`. It sets `winners_mask` to all players with the maximum lives (0 if all
   lives are 0), sets `status = Finished`.
-- Payout (base layer, by `winners_mask`; `pot = 5 * Lobby.stake_amount`):
-  - **1 winner:** `losing_pool = pot - stake`; `fee = ceil(losing_pool * fee_bps / 10_000)`; winner
-    gets `pot - fee`; fee recipient gets `fee`. For 1 USDC stake and 100 bps: winner `4_960_000`,
-    fee `40_000`.
-  - **N ≥ 2 tied leaders:** each winning slot gets `floor(pot / N)`; remainder `pot % N` goes to fee
+- Payout (base layer, by `winners_mask`; let `N = Lobby.joined ∈ 2..=5`, `pot = N * Lobby.stake_amount`):
+  - **1 winner:** `losing_pool = (N - 1) * stake`; `fee = ceil(losing_pool * fee_bps / 10_000)`;
+    winner gets `pot - fee`; fee recipient gets `fee`. For 1 USDC stake and 100 bps: 2 players →
+    winner `1_990_000`, fee `10_000`; 5 players → winner `4_960_000`, fee `40_000`.
+  - **W ≥ 2 tied leaders:** each winning slot gets `floor(pot / W)`; remainder `pot % W` goes to fee
     recipient; no protocol fee.
-  - **All eliminated (`winners_mask = 0` when Finished):** each of the 5 slots gets `floor(pot / 5)`
-    (normally exactly its stake back); remainder goes to fee recipient; no protocol fee.
+  - **All eliminated (`winners_mask = 0` when Finished):** each of the `N` joined slots gets
+    `floor(pot / N)` (normally exactly its stake back); remainder goes to fee recipient; no protocol
+    fee. Non-joined slots get 0.
+  - Winner bits outside the joined slots are ignored.
 
 ## 5. Instructions
 
@@ -169,17 +179,17 @@ auto-generated MagicBlock undelegation callback and is **not called by clients**
 |---|---|---|
 | `initialize_config(mint, fee_recipient, fee_bps, stake_amount)` | `admin` mut signer, `config` PDA, `system_program` | Creates `Config` once; requires `fee_bps <= 1000`, `stake_amount > 0`. |
 | `create_lobby()` | `creator` mut signer, `config` mut, `lobby` PDA, `mint`, `vault` mut, `associated_token_program`, `token_program`, `system_program` | Allocates `Lobby` at id `config.lobby_count`, increments count, copies mint/stake, creates lobby vault ATA. Emits `LobbyCreated`. |
-| `join_lobby()` | `player` mut signer, `config`, `lobby` mut, `mint`, `player_ata` mut, `vault` mut, `token_program` | While `Waiting`: requires not full, not duplicate, player ATA owned by player with matching mint; transfers exact `lobby.stake_amount` to vault. 5th join → `Active`. Emits `PlayerJoined`. |
-| `start_game(interval_secs)` | `player` mut signer (joined player), `lobby` mut, `game` PDA mut (rent payer = player), `system_program` | Requires `Active`, `interval_secs ∈ {5,10}`, no existing game, signer in players. Initializes `Game` (`Created`, `Idle`, lives 3, copies players), sets `lobby.game`, emits `GameStarted`. Player needs a little SOL for rent. |
-| `delegate_game()` | `player` mut signer (joined player), `lobby`, plus IDL-generated delegation accounts and fixed programs | Requires `Active`, `lobby.game == game`, signer in players. Calls MagicBlock delegation; base `Game` owner becomes the delegation program and the ER copy is owned by Battleway. |
-| `settle_payout()` | `caller` mut signer, `config`, `lobby` mut, `game` mut, `mint`, `vault` mut, `token_program`, **remaining accounts** | Requires `game.status == Finished` (only visible on base after `finalize_game` lands), `lobby.status == Active`, and neither already `Settled`. First six remaining accounts must be the 5 player ATAs in slot order followed by the fee recipient ATA. Pays by `winners_mask`, closes the vault (rent to `caller`), marks `Game` and `Lobby` `Settled`, emits `PayoutSettled`. |
+| `join_lobby()` | `player` mut signer, `config`, `lobby` mut, `mint`, `player_ata` mut, `vault` mut, `token_program` | While `Waiting`: requires not full (`joined < 5`), not duplicate, player ATA owned by player with matching mint; transfers exact `lobby.stake_amount` to vault. 5th join → `Active`; otherwise status remains `Waiting` until a joined player starts the game. Emits `PlayerJoined`. |
+| `start_game(interval_secs)` | `player` mut signer (joined player), `lobby` mut, `game` PDA mut (rent payer = player), `system_program` | Requires `lobby.status` in `{Waiting, Active}`, `2 <= lobby.joined <= 5`, `interval_secs ∈ {5,10}`, no existing game, signer in the joined slots (`players[..joined]`). Initializes `Game` (`Created`, `Idle`, lives `3` for joined slots and `0` for unused slots, copies players), sets `lobby.game`, sets `lobby.status = Active` (closing joins), emits `GameStarted`. Player needs a little SOL for rent. |
+| `delegate_game()` | `player` mut signer (joined player), `lobby`, plus IDL-generated delegation accounts and fixed programs | Requires `Active`, `lobby.game == game`, signer in joined players. Calls MagicBlock delegation; base `Game` owner becomes the delegation program and the ER copy is owned by Battleway. |
+| `settle_payout()` | `caller` mut signer, `config`, `lobby` mut, `game` mut, `mint`, `vault` mut, `token_program`, **remaining accounts** | Requires `game.status == Finished` (only visible on base after `finalize_game` lands), `lobby.status == Active`, and neither already `Settled`. Remaining accounts must start with one ATA for each of the `N = lobby.joined` joined players in slot order, followed by the fee recipient ATA (`N + 1` accounts; extra accounts ignored). Pays by `winners_mask` and `N`, closes the vault (rent to `caller`), marks `Game` and `Lobby` `Settled`, emits `PayoutSettled`. |
 
-`settle_payout` validation: the `vault` account must be the lobby ATA PDA; each player ATA must decode
-as a `TokenAccount` owned by `lobby.players[i]` with mint `Config.mint`; the fee ATA must decode and be
-owned by `Config.fee_recipient` with mint `Config.mint`. Short/undecodable remaining accounts or a wrong
-vault fail with `InvalidPayoutAccounts`, wrong mint with `WrongMint`, wrong owner with `Unauthorized`;
-any failure reverts the whole transaction. Extra accounts beyond the first six are ignored. The caller
-may be any funded wallet.
+`settle_payout` validation: the `vault` account must be the lobby ATA PDA; each joined player ATA
+must decode as a `TokenAccount` owned by `lobby.players[i]` with mint `Config.mint`; the fee ATA
+must decode and be owned by `Config.fee_recipient` with mint `Config.mint`. Short/undecodable
+remaining accounts or a wrong vault fail with `InvalidPayoutAccounts`, wrong mint with `WrongMint`,
+wrong owner with `Unauthorized`; any failure reverts the whole transaction. The caller may be any
+funded wallet.
 
 ### Ephemeral Rollup instructions (operate on delegated `Game`)
 
@@ -219,10 +229,13 @@ and expiry on-chain. Only `predict` accepts session keys; join/start/payout rema
    Use devnet USDC mint `4zMMC9…`; create the fee recipient ATA before payout.
 2. **Create lobby (base):** fetch `Config.lobby_count`, derive `lobby` and `vault`; send
    `create_lobby`. Save `lobby` + `game` PDAs.
-3. **Join (base):** each of 5 players needs a USDC ATA with at least `stake_amount` and a little SOL
-   for fees. Send `join_lobby` from each player. 5th join → `Active`.
-4. **Start (base):** a joined player sends `start_game(intervalSecs)` (5 or 10); player pays `Game`
-   rent. `Game` starts `Created`/`Idle`, all lives 3.
+3. **Join (base):** 2–5 players join; each needs a USDC ATA with at least `stake_amount` and a little
+   SOL for fees. Send `join_lobby` from each player. The lobby stays `Waiting` through the 4th join
+   and becomes `Active` on the 5th join, so a group can start as soon as 2 have joined.
+4. **Start (base):** any joined player sends `start_game(intervalSecs)` (5 or 10) once
+   `2 <= Lobby.joined <= 5`; player pays `Game` rent. `Game` starts `Created`/`Idle` with 3 lives
+   for joined slots and 0 for unused slots. `Lobby.status` becomes `Active`, which blocks late joins.
+   A lobby with exactly 5 joined players may be started while still `Active` from the 5th join.
 5. **Delegate (base):** a joined player sends `delegate_game`. Wait for router
    `getDelegationStatus(game)` to return `isDelegated: true` with `fqdn`, and verify base `Game` owner
    is `DELeGG…` while the ER copy is owned by Battleway.
@@ -240,12 +253,14 @@ and expiry on-chain. Only `predict` accepts session keys; join/start/payout rema
 7. **Finalize (ER):** when `Game.status == Finished`, anyone calls `finalize_game`. The game is
    committed and undelegated asynchronously. Poll router/base until `Game` is no longer delegated and
    is owned by Battleway again, with the finished state visible on base.
-8. **Payout (base):** anyone calls `settle_payout` with the six remaining accounts
-   (`players[0..4]` ATAs in slot order + fee recipient ATA). Vault closes, players and fee recipient
-   receive funds, `Game.status = Lobby.status = Settled`. A second call fails with `AlreadySettled`.
+8. **Payout (base):** anyone calls `settle_payout` with `N + 1` remaining accounts
+   (`players[0..N]` ATAs in slot order for the `N = Lobby.joined` joined players, then the fee
+   recipient ATA). Vault closes, players and fee recipient receive funds, `Game.status =
+   Lobby.status = Settled`. A second call fails with `AlreadySettled`.
 
 If a player has no USDC ATA, create it with the SPL Associated Token Account program before joining
-and before payout (payout requires all five player ATAs and the fee ATA to exist).
+and before payout (payout requires one ATA for each joined player plus the fee ATA to exist; extra
+accounts beyond those `N + 1` are ignored).
 
 ## 7. Events
 
@@ -307,7 +322,7 @@ Anchor error codes begin at `6000`. Framework checks may also surface Anchor err
 | 6026 | `RoundNotOver` | round time cap has not been reached yet |
 | 6027 | `GameNotFinished` | game is not finished |
 | 6028 | `AlreadySettled` | game or lobby is already settled |
-| 6029 | `InvalidPayoutAccounts` | expected 5 player ATAs in slot order plus the fee recipient ATA |
+| 6029 | `InvalidPayoutAccounts` | expected one ATA per joined player in slot order plus the fee recipient ATA |
 
 ## 9. Client setup and tests
 
@@ -316,12 +331,18 @@ Anchor error codes begin at `6000`. Framework checks may also surface Anchor err
 - TypeScript deps used by the local suite: `@anchor-lang/core@1.2.2`, `@solana/spl-token`.
 - Build: `anchor build`.
 - Local Anchor integration suite: `rm -rf .anchor && anchor test --skip-build --validator legacy`
-  (47 tests; uses local mock oracle and local session-keys fixtures — never deploy those fixtures).
-- Local SDK unit tests: `cargo test -p battleway` (43 tests).
+  (49 tests; includes T9 2–5 player starts, late-join blocking, and a 2-player payout; Anchor loads
+  the built program at its declared 59Ez ID plus the local mock oracle and session-keys fixtures —
+  never deploy those fixtures). Do not pass `--skip-deploy` (Anchor 1.2.1 then skips the
+  `[[test.genesis]]` fixtures).
+- Local SDK unit tests: `cargo test -p battleway` (51 tests).
 - Local MagicSVM delegation/finalize round-trip: `cargo +stable test --manifest-path
   tests/magicsvm/Cargo.toml` (requires `anchor build` first; standalone crate, uses a newer `+stable`
   toolchain than the root 1.89 pin; runs real delegate + settle + commit/undelegate paths locally).
-- Devnet T9 still needs: deploy program, initialize config with devnet USDC, fund fee/player ATAs,
-  run the full base → delegate → ER windows → finalize → payout flow, and verify router/ER state
-  propagation. The mock oracle, mock magic stub, and session-keys fixture in `tests/fixtures/` are
-  local-only test harnesses and must not be deployed.
+- Devnet deployment: program `59Ez…` deployed and config initialized with devnet USDC, 1 USDC stake,
+  100 bps fee (see §1). The 2–5 player source build still needs an upgrade of the devnet program
+  (existing config and Lobby #0 layout stay compatible). Remaining T9 verification: upgrade the
+  binary with upgrade-authority approval, fund fee/player ATAs, run the full base → delegate → ER
+  windows → finalize → payout flow, and verify router/ER state propagation. The mock oracle, mock
+  magic stub, and session-keys fixture in `tests/fixtures/` are local-only test harnesses and must not
+  be deployed.

@@ -260,6 +260,21 @@ mod tests {
     }
 
     #[test]
+    fn two_player_game_finishes_with_sole_survivor() {
+        let mut g = moving_game();
+        g.lives = [1, 1, 0, 0, 0];
+        g.predictions = [DIRECTION_UP, DIRECTION_DOWN, 0, 0, 0];
+        let out = apply_settlement(&mut g, 1_007, 101).unwrap();
+
+        assert_eq!(out.result, DIRECTION_UP);
+        assert_eq!(out.eliminated_mask, 0b0000_0010);
+        assert_eq!(g.lives, [1, 0, 0, 0, 0]);
+        assert_eq!(g.status, GameStatus::Finished);
+        assert_eq!(g.phase, Phase::Idle);
+        assert_eq!(g.winners_mask, 0b0000_0001);
+    }
+
+    #[test]
     fn rejects_non_live_wrong_phase_and_before_settle_at() {
         let mut g = moving_game();
         assert_eq!(

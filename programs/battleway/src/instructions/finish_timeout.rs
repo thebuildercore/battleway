@@ -123,6 +123,17 @@ mod tests {
     }
 
     #[test]
+    fn two_player_tie_ignores_inactive_zero_life_slots() {
+        let mut g = live_idle_game();
+        g.lives = [2, 2, 0, 0, 0];
+        let mask = apply_timeout(&mut g, 1_060).unwrap();
+
+        assert_eq!(mask, 0b0000_0011);
+        assert_eq!(g.winners_mask, 0b0000_0011);
+        assert_eq!(g.status, GameStatus::Finished);
+    }
+
+    #[test]
     fn rejects_early_timeout_wrong_phase_and_non_live() {
         let mut g = live_idle_game();
         assert_eq!(

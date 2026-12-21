@@ -475,7 +475,8 @@ export function buildSettlePayoutIx(
   const vaultPk = deriveVaultAta(mintPk, lobbyPk);
 
   const ensureAtas: TransactionInstruction[] = [];
-  const remainingKeys = lobby.players.map((p) => {
+  const joined = Math.max(0, Math.min(lobby.joined, lobby.players.length));
+  const remainingKeys = lobby.players.slice(0, joined).map((p) => {
     const owner = new PublicKey(p);
     const ata = deriveAta(mintPk, owner);
     ensureAtas.push(createAtaIdempotentIx(caller, ata, owner, mintPk));

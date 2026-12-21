@@ -37,6 +37,7 @@ export const BATTLEWAY_CONFIG = {
   associatedTokenProgramId: 'ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL',
 
   /** Game constants matching programs/battleway/src/constants.rs. */
+  minPlayers: 2,
   maxPlayers: 5,
   initialLives: 3,
   predictSecs: 2,
